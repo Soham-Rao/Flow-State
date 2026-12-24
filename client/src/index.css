@@ -1155,9 +1155,16 @@ body {
 .thread-feed { position:relative; padding:14px 4px; overflow-x:hidden; overscroll-behavior:contain; scrollbar-width:thin; overflow-anchor:none }
 .thread-feed > :is([data-message-id],[data-reply-id]) { margin-top:10px; scroll-margin-block:10px }
 .thread-feed > div:first-child,.thread-feed > [role=status] + div { margin-top:0 }
-.thread-feed .items-start.gap-4 { gap:9px; max-width:100%; min-width:0 }
+.thread-feed .items-start.gap-4 { --avatar-gap:9px; gap:var(--avatar-gap); width:100%; min-width:0; container-type:inline-size }
 .thread-stack { max-width:min(39rem,100%); flex:1 }
-.thread-reaction-details { width:max-content; min-width:min(16rem,100%); max-width:100%; overflow-wrap:anywhere }
+/* Use the same available width on both sides, including room for an incoming avatar. */
+.thread-reaction-details {
+  --panel-limit:min(100%, calc(100cqw - 2.25rem - var(--avatar-gap)));
+  width:max-content;
+  min-width:min(16rem, var(--panel-limit));
+  max-width:var(--panel-limit);
+  overflow-wrap:anywhere;
+}
 .thread-stack .inline-flex { max-width:100%; min-width:0 }
 .thread-stack .thread-bubble { padding:9px 13px 5px; background:hsl(var(--fs-edge)/.085); border:0; border-radius:5px 15px 15px; color:hsl(var(--fs-ink)); overflow-wrap:anywhere }
 .thread-stack .thread-bubble[data-mine=true] { background:hsl(var(--fs-action)/.115); border-radius:15px 5px 15px 15px }
@@ -1211,7 +1218,7 @@ body {
   .thread-tools button,.thread-replies > .sticky button,.channel-admin button { min-height:42px }
   .thread-tools > div:last-child > span:not(.text-amber-500,.text-rose-500) { position:absolute; width:1px; height:1px; overflow:hidden }
   .thread-meta button { min-height:34px; min-width:34px }
-  .thread-feed .items-start.gap-4 { gap:4px }
+  .thread-feed .items-start.gap-4 { --avatar-gap:4px }
   .channel-admin { padding:10px }
   .channel-admin > div { padding:10px }
   .channel-admin [data-permissions-root] { max-width:100% }

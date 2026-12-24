@@ -247,15 +247,29 @@ async function check(open,snapshot,results,save,T){
  await own.getByText('Edited '+key).waitFor()
  await own.getByLabel('Add reaction').click()
  await p.getByRole('menuitem').first().click()
- await by(own,'View reactions').click()
- const panel=own.locator('.thread-reaction-details')
- await panel.waitFor()
- assert.ok(await panel.evaluate(el=>{
-   const available=el.parentElement.clientWidth
-   const minimum=16*parseFloat(getComputedStyle(document.documentElement).fontSize)
-   return el.offsetWidth>=Math.min(available,minimum)-1 && el.offsetWidth<=available+1 && el.scrollWidth<=el.clientWidth+1
- }), 'reaction details fit and keep a readable minimum')
- await by(own,'Hide reactions').click()
+ const incoming=p.locator(isReply?'#reply-r-9':'#message-msg-22')
+ await incoming.getByLabel('Add reaction').click()
+ await p.getByRole('menuitem').first().click()
+ const measure=async target=>{
+   await by(target,'View reactions').click()
+   const panel=target.locator('.thread-reaction-details')
+   await panel.waitFor()
+   const widths=[]
+   for(const width of [390,320,1440]){
+     await p.setViewportSize({width,height:844})
+     await p.waitForTimeout(150)
+     widths.push(await panel.evaluate(el=>{
+       if(el.scrollWidth>el.clientWidth+1 || el.offsetWidth>el.parentElement.clientWidth+1) throw Error('Reaction panel overflow')
+       return el.offsetWidth
+     }))
+   }
+   await p.setViewportSize({width:390,height:844})
+   await by(target,'Hide reactions').click()
+   return widths
+ }
+ const outgoingWidths=await measure(own)
+ assert.deepEqual(await measure(incoming),outgoingWidths)
+ assert.equal(outgoingWidths[2],256)
  await menu('Forward')
  await by(p,'Cancel').click()
  await menu('Forward')
