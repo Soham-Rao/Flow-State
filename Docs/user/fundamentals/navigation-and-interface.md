@@ -57,25 +57,13 @@ Common examples:
 
 Do not treat every badge the same way. A badge usually belongs to the specific feature it is attached to.
 
-## 5. Hover behavior
+## 5. Finding actions with a keyboard or phone
 
-FlowState uses hover states to reduce clutter while still keeping useful information available.
+On a phone, open the navigation menu to change sections. In a conversation, use **Back to conversations** to pick another person or channel. Close a reply with **Back to conversation**.
 
-Hovering may reveal:
+Use Tab to focus a control and Enter or Space to activate it. In a menu, use the arrow keys to choose an item and Enter to select it. Escape closes the active menu or dialog. To move a card without dragging, open its **Move** menu.
 
-- action buttons
-- menus
-- previews
-- mention detail popups
-- message action controls
-
-Examples:
-
-- a board mention badge may show a small preview
-- a message may reveal reaction, reply, or edit controls only when you hover it
-- a settings area may show more options once you focus a section
-
-If you are looking for an action and do not see it immediately, try hovering carefully over the item itself.
+Message reactions and replies are available directly on the message. Open the three-dot menu for forwarding, editing and deletion. The available actions depend on your permissions.
 
 ## 6. Click behavior
 
@@ -153,17 +141,11 @@ Examples:
 
 ## 11. Settings structure
 
-Settings are split into:
+Open **Settings** and scroll or use the links at the top to move between sections. Available sections depend on your permissions.
 
-- `Profile`
-- `General`
-- `Advanced`
-
-Use them like this:
-
-- `Profile` for identity details
-- `General` for appearance, role-management related tools, and notification preferences
-- `Advanced` for bug reporting and admin bug inbox review
+- **Profile** contains identity and account details.
+- **General** contains appearance, notifications, calendar feeds and role management.
+- **Support** lets you report bugs, check previous reports and review the team inbox if you are an admin.
 
 ## 12. How Threads uses state
 

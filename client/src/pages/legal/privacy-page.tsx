@@ -5,6 +5,7 @@ export function PrivacyPage(): JSX.Element {
     <PublicPageLayout
       title="Privacy Policy"
       description="This Privacy Policy explains how FlowState collects, uses, stores, and protects information when you access or use the FlowState service."
+      reading
       maxWidthClassName="max-w-4xl"
     >
       <article className="space-y-6 text-sm leading-7 text-foreground/90">

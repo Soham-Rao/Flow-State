@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { AlertCircle, CheckCircle2, Send } from "lucide-react";
 import { useLocation } from "react-router-dom";
 
 import { Button } from "@/components/ui/button";
 import { SettingsPageHeader, SettingsPanel, StateNotice, ListRow, templateInputClass } from "@/components/ui/templates";
 import { createBugReport, getBugReportSummary, listAdminBugReports, listMyBugReports, updateBugReportStatus } from "@/lib/bug-reports-api";
+import { useWorkspaceStore } from "@/stores/workspace-store";
 import { useAuthStore } from "@/stores/auth-store";
 import type { BugReportStatus, BugReportSummary } from "@/types/bug-report";
 
@@ -18,9 +19,16 @@ function getReporterLabel(report: BugReportSummary): string {
   return report.reporter.displayName || report.reporter.username || report.reporter.name || report.reporter.email;
 }
 
-export function AdvancedSettingsPage(): JSX.Element {
+
+export function AdvancedSettingsPage() {
+  const workspace = useWorkspaceStore(state => state.active);
+  const user = useAuthStore(state => state.user);
+  return <Support key={[workspace?.id, user?.id, user?.role, workspace?.role].join("/")} admin={workspace?.role === "admin" && user?.role === "admin"} workspace={workspace?.name ?? "Workspace"} />;
+}
+
+function Support({workspace,admin: isAdmin}: {workspace: string; admin:boolean}): JSX.Element {
   const user = useAuthStore((state) => state.user);
-  const isAdmin = user?.role === "admin";
+
   const location = useLocation();
 
   const [title, setTitle] = useState("");
@@ -38,7 +46,10 @@ export function AdvancedSettingsPage(): JSX.Element {
   const [adminError, setAdminError] = useState<string | null>(null);
   const [openCount, setOpenCount] = useState<number | null>(null);
 
-  const reportPath = useMemo(() => `${location.pathname}${location.search}`, [location.pathname, location.search]);
+  const reportPath = location.pathname;
+  const request = useRef(0);
+  const mounted = useRef(false);
+  const [updating, setUpdating] = useState(false);
 
   const loadMine = async (): Promise<void> => {
     setMyReportsStatus("loading");
@@ -55,22 +66,27 @@ export function AdvancedSettingsPage(): JSX.Element {
   };
 
   const loadAdmin = async (): Promise<void> => {
-    if (!isAdmin) return;
+    if (!isAdmin || !mounted.current) return;
+    const id = ++request.current;
     setAdminStatus("loading");
     setAdminError(null);
     try {
       const response = await listAdminBugReports(adminFilter);
+      if (id !== request.current) return;
       setAdminReports(response.items);
       setOpenCount(response.openCount);
       setAdminStatus("ready");
     } catch (error) {
+      if (id !== request.current) return;
       setAdminStatus("error");
       setAdminError(error instanceof Error ? error.message : "Failed to load team bug reports.");
     }
   };
 
   useEffect(() => {
+    mounted.current = true;
     void loadMine();
+    return () => { mounted.current = false; };
   }, []);
 
   useEffect(() => {
@@ -80,7 +96,7 @@ export function AdvancedSettingsPage(): JSX.Element {
 
   const onSubmit = async (event: React.FormEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault();
-
+    if (submitState === "submitting") return;
     if (title.trim().length < 4) {
       setFormError("Please add a short title with at least 4 characters.");
       return;
@@ -100,6 +116,7 @@ export function AdvancedSettingsPage(): JSX.Element {
         message: message.trim(),
         pagePath: reportPath
       });
+      if (!mounted.current) return;
       setTitle("");
       setMessage("");
       setSubmitState("done");
@@ -113,54 +130,59 @@ export function AdvancedSettingsPage(): JSX.Element {
       return;
     }
 
-    window.setTimeout(() => {
-      setSubmitState("idle");
-    }, 1500);
+
   };
 
   const onStatusChange = async (reportId: string, status: BugReportStatus): Promise<void> => {
+    if (!isAdmin || updating) return;
+    setUpdating(true);
     try {
       await updateBugReportStatus(reportId, status);
-      await Promise.all([loadMine(), loadAdmin()]);
+      if (mounted.current) await Promise.all([loadMine(), loadAdmin()]);
     } catch (error) {
       setAdminError(error instanceof Error ? error.message : "Failed to update bug report status.");
+    } finally {
+      setUpdating(false);
     }
   };
 
   return (
-    <div className="space-y-6">
+    <div data-fs-surface="canvas" className="settings-page support-settings">
       <SettingsPageHeader
-        title="Advanced settings"
-        helper="Bug reporting and operational review tools live here until SMTP-backed support workflows arrive."
+        title="Support"
+        helper={workspace + " · " + (user?.email ?? user?.name ?? "Your account")}
         actions={isAdmin && openCount !== null ? (
-          <div className="rounded-full border border-amber-400/40 bg-amber-500/10 px-3 py-1 text-xs font-semibold text-amber-700 dark:text-amber-300">
-            {openCount} open reports
+          <div className="rounded-full bg-fs-action/10 px-3 py-1 text-xs font-medium text-fs-action">
+            {openCount} open {openCount === 1 ? "report" : "reports"}
           </div>
         ) : undefined}
       />
 
       <SettingsPanel
         title="Report a bug"
-        description="Send a lightweight issue report directly into FlowState so it can be reviewed before email support is available."
-        helper={`Current page: ${reportPath}`}
+        description="Leave out passwords and private links."
       >
-        <form className="space-y-4" onSubmit={onSubmit}>
-          <input
+        <form onSubmit={onSubmit}>
+          <label htmlFor="report-title">Title</label>
+          <input id="report-title" disabled={submitState === "submitting"}
             className={templateInputClass}
             placeholder="Short issue title"
             value={title}
             onChange={(event) => {
               setTitle(event.target.value);
+              if (submitState === "done") setSubmitState("idle");
               if (formError) setFormError(null);
             }}
             maxLength={200}
           />
-          <textarea
-            className={`${templateInputClass} min-h-[140px]`}
+          <label htmlFor="report-details">Details</label>
+          <textarea id="report-details" disabled={submitState === "submitting"}
+            className={`${templateInputClass} min-h-[88px]`}
             placeholder="What happened, what you expected, and how to reproduce it."
             value={message}
             onChange={(event) => {
               setMessage(event.target.value);
+              if (submitState === "done") setSubmitState("idle");
               if (formError) setFormError(null);
             }}
             maxLength={4000}
@@ -170,7 +192,7 @@ export function AdvancedSettingsPage(): JSX.Element {
           {submitState === "done" && <StateNotice title="Bug report sent" description="Your report is now visible in the internal bug inbox." />}
 
           <div className="flex items-center justify-end">
-            <Button type="submit" disabled={submitState === "submitting"} className="gap-2">
+            <Button material type="submit" disabled={updating || submitState === "submitting"} className="gap-2">
               <Send className="h-4 w-4" />
               {submitState === "submitting" ? "Sending..." : "Send report"}
             </Button>
@@ -178,10 +200,8 @@ export function AdvancedSettingsPage(): JSX.Element {
         </form>
       </SettingsPanel>
 
-      <SettingsPanel
-        title="Your recent reports"
-        description="Review your own recently submitted bug reports and their current status."
-      >
+      <details className="support-history">
+        <summary>Your recent reports</summary>
         {myReportsStatus === "loading" ? (
           <StateNotice tone="loading" title="Loading your reports" description="Pulling the latest items from the bug inbox." />
         ) : myReportsStatus === "error" ? (
@@ -202,17 +222,18 @@ export function AdvancedSettingsPage(): JSX.Element {
             ))}
           </div>
         )}
-      </SettingsPanel>
+      </details>
 
       {isAdmin && (
+        <details className="support-history">
+          <summary>Team bug inbox</summary>
         <SettingsPanel
-          title="Team bug inbox"
-          description="Review reports from all signed-in users and triage them without leaving FlowState."
+          title="Reports"
           actions={
             <div className="flex flex-wrap gap-2">
               {ADMIN_FILTERS.map((filter) => (
-                <Button
-                  key={filter}
+                <Button material
+                  key={filter} disabled={updating || submitState === "submitting"} aria-pressed={adminFilter === filter}
                   type="button"
                   variant={adminFilter === filter ? "default" : "secondary"}
                   size="sm"
@@ -224,7 +245,8 @@ export function AdvancedSettingsPage(): JSX.Element {
             </div>
           }
         >
-          {adminStatus === "loading" ? (
+            {adminError && adminStatus !== "error" && <p role="alert">{adminError}</p>}
+            {adminStatus === "loading" ? (
             <StateNotice tone="loading" title="Loading team reports" description="Refreshing the internal bug inbox." />
           ) : adminStatus === "error" ? (
             <StateNotice tone="error" title="Unable to load team reports" description={adminError ?? undefined} />
@@ -241,13 +263,13 @@ export function AdvancedSettingsPage(): JSX.Element {
                         {getReporterLabel(report)} • {report.reporter.role} • {formatTimestamp(report.createdAt)}
                       </p>
                       {report.pagePath && (
-                        <p className="text-xs text-muted-foreground">Page: {report.pagePath}</p>
+                        <p className="text-xs text-muted-foreground">Page: {report.pagePath.split(/[?#]/)[0]}</p>
                       )}
                     </div>
                     <div className="flex flex-wrap gap-2">
                       {(["open", "triaged", "closed"] as BugReportStatus[]).map((status) => (
-                        <Button
-                          key={status}
+                        <Button material
+                          key={status} disabled={updating || submitState === "submitting" || report.status === status} aria-pressed={report.status === status}
                           type="button"
                           size="sm"
                           variant={report.status === status ? "default" : "secondary"}
@@ -266,20 +288,10 @@ export function AdvancedSettingsPage(): JSX.Element {
             </div>
           )}
         </SettingsPanel>
+        </details>
       )}
 
-      {!isAdmin && (
-        <SettingsPanel
-          title="Support workflow"
-          description="Email-backed support and notifications are planned for a later phase."
-        >
-          <StateNotice
-            title="In-app bug reports are active"
-            description="Use the report form above for product issues until SMTP-backed support and alerts are configured."
-          />
-        </SettingsPanel>
-      )}
+
     </div>
   );
 }
-

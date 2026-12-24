@@ -1,4 +1,4 @@
-import { defineConfig } from "vite";
+import { defineConfig, loadEnv } from "vite";
 import react from "@vitejs/plugin-react";
 import path from "node:path";
 
@@ -15,34 +15,38 @@ function manualChunks(id: string): string | undefined {
   return undefined;
 }
 
-export default defineConfig({
-  plugins: [react()],
-  resolve: {
-    alias: {
-      "@": path.resolve(__dirname, "./src")
-    }
-  },
-  build: {
-    rollupOptions: {
-      output: {
-        manualChunks
+export default defineConfig(({ mode }) => {
+  const port = loadEnv(mode, process.cwd(), "FLOWSTATE_").FLOWSTATE_API_PORT || "4000";
+  const target = `http://localhost:${Number(port)}`;
+  return {
+    plugins: [react()],
+    resolve: {
+      alias: {
+        "@": path.resolve(__dirname, "./src")
       }
-    }
-  },
-  server: {
-    fs: {
-      allow: [path.resolve(__dirname, "..")]
     },
-    proxy: {
-      "/api": {
-        target: "http://localhost:4000",
-        changeOrigin: true
+    build: {
+      rollupOptions: {
+        output: {
+          manualChunks
+        }
+      }
+    },
+    server: {
+      fs: {
+        allow: [path.resolve(__dirname, "..")]
       },
-      "/socket.io": {
-        target: "http://localhost:4000",
-        changeOrigin: true,
-        ws: true
+      proxy: {
+        "/api": {
+          target,
+          changeOrigin: true
+        },
+        "/socket.io": {
+          target,
+          changeOrigin: true,
+          ws: true
+        }
       }
     }
-  }
+  };
 });

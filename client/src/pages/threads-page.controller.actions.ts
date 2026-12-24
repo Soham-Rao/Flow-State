@@ -1,13 +1,11 @@
+import { delivered, useDraftField } from "./threads-page.drafts";
 import { useEffect, useRef, useState } from "react";
 
 import { extractMentionIds } from "@/lib/mentions";
 import { resolveAudioDuration } from "./threads-page.utils";
 import {
   createThreadMessage,
-  createThreadMessageAttachments,
   createThreadReply,
-  createThreadReplyAttachments,
-  createThreadReplyVoiceNote,
   getOrCreateDmConversation,
 
   listThreadMessageReactionDetails,
@@ -114,9 +112,10 @@ type ThreadActionsState = {
   handleReplyAttachmentChange: (event: React.ChangeEvent<HTMLInputElement>) => void;
   handleReplyRemoveAttachment: (index: number) => void;
   replyRecording: boolean;
+  replyRecordingStream: MediaStream | null;
   replyRecordingDuration: number;
   startReplyRecording: () => void;
-  stopReplyRecording: () => void;
+  stopReplyRecording: (action?: "pause" | "resume") => void;
   cancelReplyRecording: () => void;
   editingReplyId: string | null;
   editingReplyDraft: string;
@@ -152,11 +151,10 @@ type ThreadActionsState = {
   editingDraft: string;
   setEditingDraft: React.Dispatch<React.SetStateAction<string>>;
   editingError: string | null;
-  deleteMenuMessageId: string | null;
-  setDeleteMenuMessageId: React.Dispatch<React.SetStateAction<string | null>>;
   deleteConfirm: { message: ThreadMessageSummary; scope: "me" | "all" } | null;
   setDeleteConfirm: React.Dispatch<React.SetStateAction<{ message: ThreadMessageSummary; scope: "me" | "all" } | null>>;
   sending: boolean;
+  sendingReply: boolean;
   sendError: string | null;
   setSendError: React.Dispatch<React.SetStateAction<string | null>>;
   reactionDetailsOpenId: string | null;
@@ -170,7 +168,7 @@ type ThreadActionsState = {
   replyReactionDetailsLoadingId: string | null;
   replyReactionDetailsTabByReplyId: Record<string, string>;
   setReplyReactionDetailsTabByReplyId: React.Dispatch<React.SetStateAction<Record<string, string>>>;
-  openReplyThread: (message: ThreadMessageSummary) => Promise<void>;
+  openReplyThread: (message: ThreadMessageSummary, mentionId?: string) => Promise<void>;
   closeReplyThread: () => void;
   openInlineReply: (message: ThreadMessageSummary) => void;
   openInlineReplyForReply: (reply: ThreadReplySummary) => void;
@@ -204,12 +202,19 @@ export function useThreadActions({
   enablePolling,
   fileInputRef,
 }: ThreadActionsParams): ThreadActionsState {
-  const [messageDraft, setMessageDraft] = useState("");
-  const [pendingAttachments, setPendingAttachments] = useState<File[]>([]);
-  const [replyDraft, setReplyDraft] = useState("");
-  const [replyInlineTarget, setReplyInlineTarget] = useState<ThreadReplySummary | null>(null);
-  const [replyPendingAttachments, setReplyPendingAttachments] = useState<File[]>([]);
   const [replyTarget, setReplyTarget] = useState<ThreadMessageSummary | null>(null);
+  const room = activeConversation?.id ?? "";
+  const parent = replyTarget?.id ?? "";
+  const [messageDraft,setMessageDraft] = useDraftField(room,"");
+  const [pendingAttachments,setPendingAttachments] = useDraftField<File[]>(room,[]);
+  const [inlineReplyTarget,setInlineReplyTarget] = useDraftField<ThreadMessageSummary|null>(room,null);
+  const [replyDraft,setReplyDraft] = useDraftField(parent,"");
+  const [replyInlineTarget,setReplyInlineTarget] = useDraftField<ThreadReplySummary|null>(parent,null);
+  const [replyPendingAttachments,setReplyPendingAttachments] = useDraftField<File[]>(parent,[]);
+  const currentRoom = useRef(room);
+  const currentParent = useRef(parent);
+  const sendingKeys = useRef(new Set<string>());
+  useEffect(() => { currentRoom.current = room; }, [room]);
   const [replyOpen, setReplyOpen] = useState(false);
   const [replyPreviewExpanded, setReplyPreviewExpanded] = useState(false);
   const replyFileInputRef = useRef<HTMLInputElement | null>(null);
@@ -234,12 +239,13 @@ export function useThreadActions({
   const replyPendingScrollRef = useRef(false);
   const replyLastIdRef = useRef<string | null>(null);
   const replyPollingRef = useRef<number | null>(null);
-  const [inlineReplyTarget, setInlineReplyTarget] = useState<ThreadMessageSummary | null>(null);
+
   const [forwardTarget, setForwardTarget] = useState<ForwardTarget | null>(null);
   const [forwardOpen, setForwardOpen] = useState(false);
   const [forwardSearch, setForwardSearch] = useState("");
   const [forwarding, setForwarding] = useState(false);
   const [forwardError, setForwardError] = useState<string | null>(null);
+  const [sendingReply,setSendingReply] = useDraftField(parent,false);
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
   const [editingMessageId, setEditingMessageId] = useState<string | null>(null);
@@ -248,7 +254,6 @@ export function useThreadActions({
   const [editingReplyId, setEditingReplyId] = useState<string | null>(null);
   const [editingReplyDraft, setEditingReplyDraft] = useState("");
   const [editingReplyError, setEditingReplyError] = useState<string | null>(null);
-  const [deleteMenuMessageId, setDeleteMenuMessageId] = useState<string | null>(null);
   const [deleteConfirm, setDeleteConfirm] = useState<{ message: ThreadMessageSummary; scope: "me" | "all" } | null>(null);
   const [replyDeleteConfirm, setReplyDeleteConfirm] = useState<{ reply: ThreadReplySummary; scope: "me" | "all" } | null>(null);
   const [replyError, setReplyError] = useState<string | null>(null);
@@ -267,17 +272,14 @@ export function useThreadActions({
   const replyReactionDetailsSignatureRef = useRef<Record<string, string>>({});
 
   useEffect(() => {
-    setMessageDraft("");
-    setPendingAttachments([]);
+    currentParent.current = "";
+    if (replyCloseTimer.current) window.clearTimeout(replyCloseTimer.current);
     setSendError(null);
-    setReplyDraft("");
-    setReplyInlineTarget(null);
     setReplyTarget(null);
     setReplyOpen(false);
     setReplies([]);
     setReplyError(null);
-    setReplyInlineTarget(null);
-    setInlineReplyTarget(null);
+
     setForwardTarget(null);
     setForwardOpen(false);
     setForwardSearch("");
@@ -299,7 +301,6 @@ export function useThreadActions({
     setEditingReplyId(null);
     setEditingReplyDraft("");
     setEditingReplyError(null);
-    setDeleteMenuMessageId(null);
     setDeleteConfirm(null);
     setReplyDeleteConfirm(null);
     setReplyLoadingOlder(false);
@@ -332,7 +333,9 @@ export function useThreadActions({
     const shouldScroll = replyPendingScrollRef.current || replyUserAtBottomRef.current;
     if (shouldScroll && lastId != replyLastIdRef.current) {
       requestAnimationFrame(() => {
-        requestAnimationFrame(() => scrollToReplyBottom("auto"));
+        requestAnimationFrame(() => {
+          if (!replyListRef.current?.querySelector("[data-revealed]")) scrollToReplyBottom("auto");
+        });
       });
     }
     replyPendingScrollRef.current = false;
@@ -348,7 +351,7 @@ export function useThreadActions({
       try {
         const latest = await listThreadReplies(replyTarget.id, { limit: REPLY_PAGE_SIZE });
         if (cancelled) return;
-        mergeLatestReplies(latest);
+        if (currentParent.current === replyTarget.id) mergeLatestReplies(latest);
       } catch {
         // ignore
       }
@@ -375,10 +378,12 @@ export function useThreadActions({
     if (files.length === 0) {
       return;
     }
-    setPendingAttachments((prev) => {
-      const next = [...prev, ...files];
-      return next.slice(0, 10);
-    });
+    if (pendingAttachments.length + files.length > 10 || files.some(file => file.size > 15 * 1024 * 1024)) {
+      setSendError("Choose up to 10 files of 15 MB each.");
+    } else {
+      setSendError(null);
+      setPendingAttachments(prev => [...prev, ...files]);
+    }
     event.target.value = "";
   };
 
@@ -396,10 +401,12 @@ export function useThreadActions({
     if (files.length === 0) {
       return;
     }
-    setReplyPendingAttachments((prev) => {
-      const next = [...prev, ...files];
-      return next.slice(0, 10);
-    });
+    if (replyPendingAttachments.length + files.length > 10 || files.some(file => file.size > 15 * 1024 * 1024)) {
+      setReplyError("Choose up to 10 files of 15 MB each.");
+    } else {
+      setReplyError(null);
+      setReplyPendingAttachments(prev => [...prev, ...files]);
+    }
     event.target.value = "";
   };
 
@@ -498,7 +505,7 @@ export function useThreadActions({
     if (!replyOpen || !replyTarget) return;
     try {
       const latest = await listThreadReplies(replyTarget.id, { limit: REPLY_PAGE_SIZE });
-      mergeLatestReplies(latest);
+      if (currentParent.current === replyTarget.id) mergeLatestReplies(latest);
     } catch {
       // ignore
     }
@@ -508,7 +515,8 @@ export function useThreadActions({
   const scrollToReplyBottom = (behavior: ScrollBehavior = "auto") => {
     const container = replyListRef.current;
     if (!container) return;
-    container.scrollTo({ top: container.scrollHeight, behavior });
+    if (container.scrollTo) container.scrollTo({ top: container.scrollHeight, behavior });
+    else container.scrollTop = container.scrollHeight;
   };
 
   const jumpToLatestReply = () => {
@@ -529,7 +537,7 @@ export function useThreadActions({
         if (page) {
           const older = await decompressReplies(page);
           if (older.length > 0) {
-            prependReplies(older);
+            if (currentParent.current === replyTarget.id) prependReplies(older);
           }
         }
         return;
@@ -541,6 +549,7 @@ export function useThreadActions({
         limit: REPLY_PAGE_SIZE,
         cursor
       });
+      if (currentParent.current !== replyTarget.id) return;
       if (data.length == 0) {
         setReplyHasMore(false);
         return;
@@ -585,23 +594,24 @@ export function useThreadActions({
     replyRecordingDurationRef.current = 0;
     setReplyRecordingDuration(0);
     replyRecordingTimerRef.current = window.setInterval(() => {
+      if (replyRecorderRef.current?.state === "paused") return;
       replyRecordingDurationRef.current += 1;
       setReplyRecordingDuration(replyRecordingDurationRef.current);
     }, 1000);
   };
 
   const handleSendReplyVoiceNote = async (blob: Blob, durationSec: number) => {
-    if (!replyTarget || !activeConversation) return;
+    if (!replyTarget || !activeConversation || currentParent.current !== parent || sendingKeys.current.has(parent)) return;
+    sendingKeys.current.add(parent);
+    setSendingReply(true);
     try {
-      const created = await createThreadReply(replyTarget.id, {
-        body: "",
-        hasVoiceNote: true
-      });
-      const file = new File([blob], `reply-voice-${created.id}.webm`, { type: blob.type || "audio/webm" });
-      const voiceNote = await createThreadReplyVoiceNote(created.id, file, durationSec);
-      const enriched = { ...created, voiceNote };
+      const enriched = await createThreadReply(replyTarget.id, {
+        body: "", hasVoiceNote: true
+      }, { voice: blob, durationSec });
+      if (!enriched.voiceNote) throw new Error("Voice note could not be saved.");
+      if (currentParent.current !== parent) return;
       setReplies((prev) => {
-        const next = [...prev, enriched];
+        const next = delivered(prev,enriched);
         if (replyUserAtBottomRef.current) {
           replyPendingScrollRef.current = true;
           setReplyNewCount(0);
@@ -613,12 +623,15 @@ export function useThreadActions({
       setMessages((prev) => prev.map((message) => (message.id === replyTarget.id
         ? { ...message, replyCount: (message.replyCount ?? 0) + 1 }
         : message)));
-      setReplyTarget((prev) => (prev
+      setReplyTarget((prev) => (prev?.id === replyTarget.id
         ? { ...prev, replyCount: (prev.replyCount ?? 0) + 1 }
         : prev));
       await refreshConversations();
     } catch (error) {
-      setReplyError(error instanceof Error ? error.message : "Unable to send voice reply right now.");
+      if (currentParent.current === parent) setReplyError(error instanceof Error ? error.message : "Unable to send voice reply right now.");
+    } finally {
+      sendingKeys.current.delete(parent);
+      setSendingReply(false);
     }
   };
 
@@ -628,8 +641,10 @@ export function useThreadActions({
       setReplyError("Voice recording isn't supported in this browser.");
       return;
     }
+    setReplyError(null);
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (currentParent.current !== parent || replyRecorderRef.current) { stream.getTracks().forEach(track=>track.stop()); return; }
       replyRecorderStreamRef.current = stream;
       const recorder = new MediaRecorder(stream);
       replyRecorderRef.current = recorder;
@@ -665,17 +680,21 @@ export function useThreadActions({
       startReplyRecordingTimer();
     } catch {
       cleanupReplyRecordingStream();
-      setReplyError("Microphone access was blocked.");
+      if (currentParent.current !== parent) return;
+      setReplyError("Microphone access was blocked or recording is unavailable.");
     }
   };
 
-  const stopReplyRecording = () => {
-    if (!replyRecorderRef.current) return;
-    replyRecorderRef.current.stop();
+  const stopReplyRecording = (action?: "pause" | "resume") => {
+    const recorder = replyRecorderRef.current;
+    if (!recorder || recorder.state === "inactive") return;
+    if (action === "pause" && recorder.state === "recording") recorder.pause();
+    else if (action === "resume" && recorder.state === "paused") recorder.resume();
+    else if (!action) recorder.stop();
   };
 
   const cancelReplyRecording = () => {
-    if (!replyRecorderRef.current) {
+    if (!replyRecorderRef.current || replyRecorderRef.current.state === "inactive") {
       setReplyRecording(false);
       stopReplyRecordingTimer();
       cleanupReplyRecordingStream();
@@ -685,7 +704,22 @@ export function useThreadActions({
     replyRecorderRef.current.stop();
   };
 
+  useEffect(() => {
+    if (!replyOpen) return;
+    return () => {
+      const recorder = replyRecorderRef.current;
+      if (recorder && recorder.state !== "inactive") {
+        recorder.onstop = null;
+        recorder.stop();
+      }
+      stopReplyRecordingTimer();
+      cleanupReplyRecordingStream();
+      setReplyRecording(false);
+    };
+  }, [replyOpen,parent]);
+
   const closeReplyThread = () => {
+    currentParent.current = "";
     setReplyOpen(false);
     setReplyNewCount(0);
     setReplyHasMore(true);
@@ -698,9 +732,7 @@ export function useThreadActions({
     }
     replyCloseTimer.current = window.setTimeout(() => {
       setReplyTarget(null);
-      setReplyDraft("");
-      setReplyInlineTarget(null);
-      setReplyPendingAttachments([]);
+
       setReplies([]);
       setReplyError(null);
       setEditingReplyId(null);
@@ -711,47 +743,13 @@ export function useThreadActions({
   };
 
   useEffect(() => {
-    if (!replyOpen && !replyTarget) return;
-
-    const handleKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        if (editingReplyId) {
-          event.preventDefault();
-          cancelEditingReply();
-          return;
-        }
-        closeReplyThread();
-      }
-    };
-
-    document.addEventListener("keydown", handleKey);
-    return () => {
-      document.removeEventListener("keydown", handleKey);
-    };
-  }, [replyOpen, replyTarget, editingReplyId]);
-
-  useEffect(() => {
     setReplyPreviewExpanded(false);
     setReplyAttachmentOpen(false);
   }, [replyTarget?.id]);
 
-  useEffect(() => {
-    if (!forwardOpen) return;
-
-    const handleKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        closeForwardPicker();
-      }
-    };
-
-    document.addEventListener("keydown", handleKey);
-    return () => {
-      document.removeEventListener("keydown", handleKey);
-    };
-  }, [forwardOpen]);
 
   const handleSendMessage = async () => {
-    if (!activeConversation || sending) return;
+    if (!activeConversation || sending || sendingKeys.current.has(room)) return;
     const trimmed = messageDraft.trim();
     const hasAttachments = pendingAttachments.length > 0;
     if (!trimmed && !hasAttachments) return;
@@ -759,6 +757,7 @@ export function useThreadActions({
       setSendError(getThreadLengthError(trimmed.length));
       return;
     }
+    sendingKeys.current.add(room);
     setSending(true);
     setSendError(null);
     try {
@@ -771,57 +770,68 @@ export function useThreadActions({
       if (userId) {
         mentionSet.delete(userId);
       }
-      const created = await createThreadMessage(activeConversation.id, {
+      const enriched = await createThreadMessage(activeConversation.id, {
         body: trimmed,
         mentions: Array.from(mentionSet),
         hasAttachments,
         hasVoiceNote: false,
         replyToMessageId: inlineReplyTarget?.id ?? undefined
-      });
-
-      let attachments = created.attachments ?? [];
-      if (pendingAttachments.length > 0) {
-        attachments = await createThreadMessageAttachments(created.id, pendingAttachments);
-      }
-
-      const enriched = { ...created, attachments };
-      setMessages((prev) => [...prev, enriched]);
-      setMessageDraft("");
-      setPendingAttachments([]);
-      setInlineReplyTarget(null);
+      }, hasAttachments ? { files: pendingAttachments } : undefined);
+      if (currentRoom.current === room) setMessages(prev=>delivered(prev,enriched));
+      setMessageDraft(value=>value===messageDraft ? "" : value);
+      setPendingAttachments(files=>files.filter(file=>!pendingAttachments.includes(file)));
+      setInlineReplyTarget(value=>value===inlineReplyTarget ? null : value);
       await refreshConversations();
     } catch (error) {
       const message = error instanceof Error ? error.message : "Unable to send message right now.";
-      setSendError(message);
+      if (currentRoom.current === room) setSendError(message);
     } finally {
+      sendingKeys.current.delete(room);
       setSending(false);
     }
   };
 
-  const openReplyThread = async (message: ThreadMessageSummary) => {
+  const openReplyThread = async (message: ThreadMessageSummary, mentionId?: string) => {
     if (replyCloseTimer.current) {
       window.clearTimeout(replyCloseTimer.current);
     }
+    if (currentParent.current !== message.id) setReplies([]);
+    currentParent.current = message.id;
     setReplyTarget(message);
-    setReplyDraft("");
-    setReplyInlineTarget(null);
+    setReplyOpen(true);
     setReplyError(null);
-    setInlineReplyTarget(null);
-    if (!replyOpen) {
-      requestAnimationFrame(() => {
-        setReplyOpen(true);
-      });
-    } else {
-      setReplyOpen(true);
-    }
-    const data = await listThreadReplies(message.id, { limit: REPLY_PAGE_SIZE });
-    setReplyHasMore(data.length == REPLY_PAGE_SIZE);
-    setReplyNewCount(0);
-    replyPendingScrollRef.current = true;
+    setEditingReplyId(null);
+    setReplyPreviewExpanded(false);
+    replyCompressedHistoryRef.current = [];
     replyUserAtBottomRef.current = true;
     replyLastIdRef.current = null;
-    replyCompressedHistoryRef.current = [];
-    setReplies(data);
+    setReplyNewCount(0);
+    replyPendingScrollRef.current = true;
+    try {
+      const data = await listThreadReplies(message.id, { limit: REPLY_PAGE_SIZE });
+      if (currentParent.current !== message.id) return;
+      setReplyHasMore(data.length === REPLY_PAGE_SIZE);
+      mergeLatestReplies(data);
+      if (mentionId) {
+        replyUserAtBottomRef.current = false;
+        replyPendingScrollRef.current = false;
+        let page = data;
+        // Use the same bounded history search as message mentions.
+        for (let i = 0; i < 40 && page.length === REPLY_PAGE_SIZE; i++) {
+          if (page.some(reply => reply.id === mentionId)) break;
+          const cursor = new Date(page[0].createdAt).getTime();
+          const older = await listThreadReplies(message.id, { limit: REPLY_PAGE_SIZE, cursor });
+          if (currentParent.current !== message.id) return;
+          setReplyHasMore(older.length === REPLY_PAGE_SIZE);
+          if (!older.length || older[0].id === page[0].id) break;
+          prependReplies(older);
+          page = older;
+        }
+      }
+    } catch (error) {
+      if (currentParent.current === message.id) setReplyError(error instanceof Error ? error.message : "Unable to load replies.");
+      return;
+    }
     setReplySeenCounts((prev) => ({ ...prev, [message.id]: Math.max(prev[message.id] ?? 0, message.replyCount ?? 0) }));
   };
 
@@ -864,8 +874,8 @@ export function useThreadActions({
     try {
       const conversation = await getOrCreateDmConversation(targetUser.id);
       const created = await createThreadMessage(conversation.id, { body, forwarded: true });
-      if (activeConversation?.id === conversation.id) {
-        setMessages((prev) => [...prev, created]);
+      if (currentRoom.current === conversation.id) {
+        setMessages(prev => delivered(prev,created));
       }
       await refreshConversations();
       closeForwardPicker();
@@ -883,8 +893,8 @@ export function useThreadActions({
     setForwardError(null);
     try {
       const created = await createThreadMessage(targetChannel.id, { body, forwarded: true });
-      if (activeConversation?.id === targetChannel.id) {
-        setMessages((prev) => [...prev, created]);
+      if (currentRoom.current === targetChannel.id) {
+        setMessages(prev => delivered(prev,created));
       }
       await refreshConversations();
       closeForwardPicker();
@@ -898,7 +908,6 @@ export function useThreadActions({
     setEditingMessageId(message.id);
     setEditingDraft(message.body ?? "");
     setEditingError(null);
-    setDeleteMenuMessageId(null);
     setDeleteConfirm(null);
     setReplyDeleteConfirm(null);
   };
@@ -1023,7 +1032,6 @@ export function useThreadActions({
       if (inlineReplyTarget?.id === message.id) {
         setInlineReplyTarget(null);
       }
-      setDeleteMenuMessageId(null);
       setDeleteConfirm(null);
     setReplyDeleteConfirm(null);
       await refreshConversations();
@@ -1034,7 +1042,7 @@ export function useThreadActions({
   };
 
   const handleSendReply = async () => {
-    if (!replyTarget) return;
+    if (!replyTarget || sendingKeys.current.has(parent)) return;
     const trimmed = replyDraft.trim();
     const hasAttachments = replyPendingAttachments.length > 0;
     if (!trimmed && !hasAttachments) return;
@@ -1042,6 +1050,8 @@ export function useThreadActions({
       setReplyError(getThreadLengthError(trimmed.length));
       return;
     }
+    sendingKeys.current.add(parent);
+    setSendingReply(true);
     setReplyError(null);
     try {
       const baseMentions = extractMentionIds(replyDraft, mentionMembers);
@@ -1053,19 +1063,14 @@ export function useThreadActions({
       if (userId) {
         mentionSet.delete(userId);
       }
-      const created = await createThreadReply(replyTarget.id, {
+      const enriched = await createThreadReply(replyTarget.id, {
         body: trimmed,
         mentions: Array.from(mentionSet),
         hasAttachments,
         replyToReplyId: replyInlineTarget?.id ?? undefined
-      });
-      let attachments = created.attachments ?? [];
-      if (replyPendingAttachments.length > 0) {
-        attachments = await createThreadReplyAttachments(created.id, replyPendingAttachments);
-      }
-      const enriched = { ...created, attachments };
-      setReplies((prev) => {
-        const next = [...prev, enriched];
+      }, hasAttachments ? { files: replyPendingAttachments } : undefined);
+      if (currentParent.current === parent) setReplies((prev) => {
+        const next = delivered(prev,enriched);
         if (replyUserAtBottomRef.current) {
           replyPendingScrollRef.current = true;
           setReplyNewCount(0);
@@ -1077,14 +1082,17 @@ export function useThreadActions({
       setMessages((prev) => prev.map((message) => (message.id === replyTarget.id
         ? { ...message, replyCount: (message.replyCount ?? 0) + 1 }
         : message)));
-      setReplyTarget((prev) => (prev
+      setReplyTarget((prev) => (prev?.id === replyTarget.id
         ? { ...prev, replyCount: (prev.replyCount ?? 0) + 1 }
         : prev));
-      setReplyDraft("");
-      setReplyInlineTarget(null);
-      setReplyPendingAttachments([]);
+      setReplyDraft(value=>value===replyDraft ? "" : value);
+      setReplyInlineTarget(value=>value===replyInlineTarget ? null : value);
+      setReplyPendingAttachments(files=>files.filter(file=>!replyPendingAttachments.includes(file)));
     } catch (error) {
-      setReplyError(error instanceof Error ? error.message : "Unable to send reply right now.");
+      if (currentParent.current === parent) setReplyError(error instanceof Error ? error.message : "Unable to send reply right now.");
+    } finally {
+      sendingKeys.current.delete(parent);
+      setSendingReply(false);
     }
   };
 
@@ -1231,16 +1239,16 @@ export function useThreadActions({
   }, [replies, replyReactionDetailsOpenId]);
 
   const handleMessageKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement | HTMLInputElement>) => {
-    if (event.defaultPrevented) return;
-    if (event.key === "Enter" && !event.shiftKey) {
+    if (event.defaultPrevented || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+    if (event.key === "Enter" && !event.shiftKey && !event.ctrlKey && !event.altKey && !event.metaKey) {
       event.preventDefault();
       void handleSendMessage();
     }
   };
 
   const handleReplyKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement | HTMLInputElement>) => {
-    if (event.defaultPrevented) return;
-    if (event.key === "Enter" && !event.shiftKey) {
+    if (event.defaultPrevented || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+    if (event.key === "Enter" && !event.shiftKey && !event.ctrlKey && !event.altKey && !event.metaKey) {
       event.preventDefault();
       void handleSendReply();
     }
@@ -1265,6 +1273,7 @@ export function useThreadActions({
     handleReplyAttachmentChange,
     handleReplyRemoveAttachment,
     replyRecording,
+    replyRecordingStream: replyRecorderStreamRef.current,
     replyRecordingDuration,
     startReplyRecording,
     stopReplyRecording,
@@ -1303,11 +1312,9 @@ export function useThreadActions({
     editingDraft,
     setEditingDraft,
     editingError,
-    deleteMenuMessageId,
-    setDeleteMenuMessageId,
     deleteConfirm,
     setDeleteConfirm,
-    sending,
+    sending, sendingReply,
     sendError,
     setSendError,
     reactionDetailsOpenId,
@@ -1343,15 +1350,3 @@ export function useThreadActions({
     handleReplyKeyDown
   };
 }
-
-
-
-
-
-
-
-
-
-
-
-

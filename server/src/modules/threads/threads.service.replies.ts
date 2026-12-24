@@ -1,3 +1,5 @@
+import { saveThreadReplyAttachments, saveThreadReplyVoiceNote } from "./threads.service.media.js";
+import { withThreadUpload, type ThreadUpload } from "./threads.upload.js";
 import crypto from "node:crypto";
 import fs from "node:fs/promises";
 
@@ -328,7 +330,7 @@ export async function listThreadReplyReactionDetails(userId: string, replyId: st
   return Array.from(map.entries()).map(([emoji, users]) => ({ emoji, users }));
 }
 
-export async function createThreadReply(userId: string, messageId: string, input: CreateThreadReplyInput): Promise<ThreadReplySummary> {
+export async function createThreadReply(userId: string, messageId: string, input: CreateThreadReplyInput, upload?: ThreadUpload): Promise<ThreadReplySummary> {
   const parentRows = await db
     .select({
       id: threadMessages.id,
@@ -385,7 +387,7 @@ export async function createThreadReply(userId: string, messageId: string, input
 
   const now = new Date();
   const replyId = crypto.randomUUID();
-  await db.insert(threadReplies)
+  const insert = (store: Pick<typeof db, "insert">) => store.insert(threadReplies)
     .values({
       id: replyId,
       parentMessageId: messageId,
@@ -400,6 +402,15 @@ export async function createThreadReply(userId: string, messageId: string, input
       deletedAt: null
     })
     .execute();
+  const media = upload ? await withThreadUpload(async (tx, paths) => {
+    await insert(tx);
+    const attachments = upload.files.length
+      ? await saveThreadReplyAttachments(tx, conversation.id, replyId, upload.files, paths) : [];
+    const voiceNote = upload.voice
+      ? await saveThreadReplyVoiceNote(tx, conversation.id, replyId, upload.voice, upload.durationSec, paths) : null;
+    return { attachments, voiceNote };
+  }) : null;
+  if (!upload) await insert(db);
 
   await storeThreadReplyMentions(conversation.id, replyId, input.mentions, userId);
 
@@ -417,8 +428,8 @@ export async function createThreadReply(userId: string, messageId: string, input
     updatedAt: now,
     deletedAt: null,
     reactions: [],
-    attachments: [],
-    voiceNote: null
+    attachments: media?.attachments ?? [],
+    voiceNote: media?.voiceNote ?? null
   };
   emitThreadEvent(conversation.id, "threads:reply:new", { conversationId: conversation.id });
   return summary;

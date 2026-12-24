@@ -1,7 +1,21 @@
-import { useEffect, type ReactNode } from "react";
-
+import type { ReactNode } from "react";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { EditorDialog } from "@/components/ui/material-dialog";
+import { useWorkspaceStore } from "@/stores/workspace-store";
+
+export function RoleColor({value,onChange}:{value:string;onChange:(value:string)=>void}) {
+  return <div className="flex flex-wrap items-center gap-1">
+    {["#64748b","#0f766e","#2563eb","#7c3aed","#c2410c"].map(color=>
+      <button type="button" key={color} aria-label={"Use "+color} aria-pressed={value===color}
+        className="grid h-10 w-10 place-items-center rounded-full aria-pressed:ring-2 aria-pressed:ring-fs-action" onClick={()=>onChange(color)}>
+        <span className="h-6 w-6 rounded-full" style={{backgroundColor:color}}/>
+      </button>)}
+    <label className="settings-link flex items-center gap-2">
+      <span className="h-4 w-4 rounded-full" style={{backgroundColor:/^#[0-9a-f]{6}$/i.test(value)?value:"transparent"}}/>
+      <input className="w-24 bg-transparent" aria-label="Custom role color" maxLength={7} value={value} onChange={e=>onChange(e.target.value)}/>
+    </label>
+  </div>;
+}
 
 import type { PermissionItem } from "./general-page.constants";
 
@@ -10,53 +24,30 @@ export function SettingsModal({
   title,
   description,
   onClose,
+  error,
+  action,
+  busy = false,
   children
 }: {
   open: boolean;
   title: string;
   description?: string;
   onClose: () => void;
+  error?: string | null;
+  action?: ReactNode;
+  busy?: boolean;
   children: ReactNode;
 }): JSX.Element | null {
-  useEffect(() => {
-    if (!open) return;
-    const handleKeyDown = (event: KeyboardEvent): void => {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        onClose();
-      }
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [open, onClose]);
-
-  if (!open) return null;
-
-  return (
-    <div
-      className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/50 p-3 sm:items-center sm:p-4"
-      onMouseDown={(event) => {
-        if (event.target === event.currentTarget) {
-          onClose();
-        }
-      }}
-    >
-      <Card className="w-[min(100%,64rem)] max-h-[calc(100dvh-1.5rem)] overflow-hidden sm:max-h-[calc(100dvh-2rem)]" onMouseDown={(event) => event.stopPropagation()}>
-        <CardHeader className="space-y-1">
-          <CardTitle>{title}</CardTitle>
-          {description && <CardDescription>{description}</CardDescription>}
-        </CardHeader>
-        <CardContent className="max-h-[calc(100dvh-9rem)] space-y-4 overflow-y-auto">
-          {children}
-          <div className="flex justify-end">
-            <Button type="button" variant="secondary" onClick={onClose}>
-              Close
-            </Button>
-          </div>
-        </CardContent>
-      </Card>
-    </div>
-  );
+  const workspace = useWorkspaceStore(state=>state.active?.name);
+  return <EditorDialog open={open} title={title} description={(workspace ?? "Workspace")+" · "+description}
+    overlayClassName="settings-overlay z-50" onOpenChange={next=>{if (!next && !busy) onClose();}}
+    footer={<>
+      {error && <p role="alert" className="mr-auto w-full break-words text-sm text-destructive">{error}</p>}
+      <Button material type="button" variant="secondary" disabled={busy} onClick={onClose}>Close</Button>
+      {action}
+    </>}>
+    <fieldset disabled={busy} className="role-editor mt-4 min-w-0 space-y-4">{children}</fieldset>
+  </EditorDialog>;
 }
 
 export function PermissionToggleRow({
@@ -78,24 +69,21 @@ export function PermissionToggleRow({
     >
       <div className="space-y-1">
         <p className="text-sm font-semibold">{item.title}</p>
-        <p className={`text-xs font-medium ${enabled ? "text-emerald-600" : "text-rose-500"}`}>
+        <p className="text-xs font-medium text-fs-muted">
           {enabled ? item.enabledLabel : item.disabledLabel}
         </p>
         <p className="text-xs text-muted-foreground">{item.description}</p>
       </div>
       <button
         type="button"
-        role="switch"
+        role="switch" aria-label={item.title}
         aria-checked={enabled}
         disabled={disabled}
         onClick={onToggle}
-        className={`flex h-6 w-12 items-center rounded-full px-0.5 transition-colors ${
-          enabled ? "bg-emerald-500" : "bg-rose-500"
-        } ${enabled ? "justify-end" : "justify-start"} ${disabled ? "cursor-not-allowed" : "cursor-pointer"}`}
+        className={`flex h-7 w-12 shrink-0 items-center rounded-full px-1 transition-colors ${enabled ? "justify-end bg-fs-action" : "justify-start bg-fs-muted"}`}
       >
         <span className="h-5 w-5 rounded-full bg-white transition-transform" />
       </button>
     </div>
   );
 }
-

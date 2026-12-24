@@ -1,8 +1,21 @@
-import { BookOpen, ChevronDown, ChevronRight, FileText, FolderOpen, HelpCircle } from "lucide-react";
-import { Fragment, useEffect, useMemo, useState, type ReactNode } from "react";
-import { useSearchParams } from "react-router-dom";
+import { BookOpen, ChevronDown, ChevronRight, FileText, FolderOpen } from "lucide-react";
+import { createContext, useContext, Fragment, useEffect, useMemo, useState, type ReactNode } from "react";
+import { Link, useSearchParams } from "react-router-dom";
 
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+const CurrentPath = createContext("");
+function GuideLink({ href, label }: { href: string; label: string }) {
+  const current = useContext(CurrentPath);
+  const external = /^https?:\/\//.test(href);
+  if (!external && /\.md(?:#|$)/.test(href)) {
+    const url = new URL(href, "https://docs.invalid/" + current);
+    const doc = url.pathname.slice(1, -3);
+    if (url.hostname === "docs.invalid" && Object.keys(rawDocs).some(path => path.endsWith("/Docs/user/" + doc + ".md"))) {
+      return <Link className="underline underline-offset-4" to={"?doc=" + encodeURIComponent(doc) + url.hash}>{label}</Link>;
+    }
+  }
+  return <a className="underline underline-offset-4" href={href} target={external ? "_blank" : undefined}
+    rel={external ? "noreferrer" : undefined}>{label}</a>;
+}
 
 type RawDocsModule = Record<string, string>;
 
@@ -209,18 +222,7 @@ function renderInline(content: string): ReactNode[] {
       const linkMatch = /^\[([^\]]+)\]\(([^)]+)\)$/.exec(token);
       if (linkMatch) {
         const [, label, href] = linkMatch;
-        const isExternal = /^https?:\/\//.test(href);
-        parts.push(
-          <a
-            key={`${match.index}-link`}
-            href={href}
-            target={isExternal ? "_blank" : undefined}
-            rel={isExternal ? "noreferrer" : undefined}
-            className="font-medium text-primary underline underline-offset-4"
-          >
-            {label}
-          </a>
-        );
+        parts.push(<GuideLink key={match.index} href={href} label={label}/>);
       }
     }
 
@@ -244,10 +246,11 @@ function renderHeading(level: number, content: string, key: string): JSX.Element
         ? "text-xl font-semibold text-foreground"
         : "text-lg font-semibold text-foreground";
 
-  if (level === 1) return <h1 key={key} className={className}>{renderInline(content)}</h1>;
-  if (level === 2) return <h2 key={key} className={className}>{renderInline(content)}</h2>;
-  if (level === 3) return <h3 key={key} className={className}>{renderInline(content)}</h3>;
-  return <h4 key={key} className={className}>{renderInline(content)}</h4>;
+  const id = content.toLowerCase().replace(/[^a-z0-9 -]/g, "").replace(/ +/g, "-");
+  if (level === 1) return <h1 id={id} key={key} className={className}>{renderInline(content)}</h1>;
+  if (level === 2) return <h2 id={id} key={key} className={className}>{renderInline(content)}</h2>;
+  if (level === 3) return <h3 id={id} key={key} className={className}>{renderInline(content)}</h3>;
+  return <h4 id={id} key={key} className={className}>{renderInline(content)}</h4>;
 }
 
 function renderBlock(block: MarkdownBlock, index: number): JSX.Element {
@@ -255,11 +258,11 @@ function renderBlock(block: MarkdownBlock, index: number): JSX.Element {
     case "heading":
       return renderHeading(block.level, block.content, `heading-${index}`);
     case "paragraph":
-      return <p key={`paragraph-${index}`} className="leading-7 text-slate-700 dark:text-white/80">{renderInline(block.content)}</p>;
+      return <p key={`paragraph-${index}`} className="leading-7 text-fs-ink">{renderInline(block.content)}</p>;
     case "list": {
       if (block.ordered) {
         return (
-          <ol key={`list-${index}`} className="list-decimal space-y-2 pl-6 leading-7 text-slate-700 dark:text-white/80">
+          <ol key={`list-${index}`} className="list-decimal space-y-2 pl-6 leading-7 text-fs-ink">
             {block.items.map((item, itemIndex) => (
               <li key={`list-${index}-${itemIndex}`}>{renderInline(item)}</li>
             ))}
@@ -267,7 +270,7 @@ function renderBlock(block: MarkdownBlock, index: number): JSX.Element {
         );
       }
       return (
-        <ul key={`list-${index}`} className="list-disc space-y-2 pl-6 leading-7 text-slate-700 dark:text-white/80">
+        <ul key={`list-${index}`} className="list-disc space-y-2 pl-6 leading-7 text-fs-ink">
           {block.items.map((item, itemIndex) => (
             <li key={`list-${index}-${itemIndex}`}>{renderInline(item)}</li>
           ))}
@@ -338,8 +341,9 @@ function UserDocTree({
           <div key={key} className="space-y-1">
             <button
               type="button"
+              aria-expanded={isOpen}
               onClick={() => onToggleFolder(key)}
-              className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-sm font-medium text-slate-700 transition hover:bg-slate-900/5 hover:text-slate-900 dark:text-white/75 dark:hover:bg-white/8 dark:hover:text-white"
+              className="fs-focus flex min-h-11 w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-sm font-medium text-slate-700 transition hover:bg-slate-900/5 hover:text-slate-900 dark:text-white/75 dark:hover:bg-white/8 dark:hover:text-white"
               style={{ paddingLeft: `${0.5 + level * 0.75}rem` }}
             >
               {isOpen ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
@@ -365,10 +369,11 @@ function UserDocTree({
           <button
             key={doc.id}
             type="button"
+            aria-current={isActive ? "page" : undefined}
             onClick={() => onSelectDoc(doc.id)}
-            className={`flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-sm transition ${
+            className={`fs-focus flex min-h-11 w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-sm transition ${
               isActive
-                ? "bg-primary/12 text-primary"
+                ? "bg-fs-action/10 font-medium text-fs-action"
                 : "text-slate-700 hover:bg-slate-900/5 hover:text-slate-900 dark:text-white/75 dark:hover:bg-white/8 dark:hover:text-white"
             }`}
             style={{ paddingLeft: `${1.75 + level * 0.75}rem` }}
@@ -405,7 +410,15 @@ export function HelpDocsPage(): JSX.Element {
 
   const blocks = useMemo(() => (selectedDoc ? parseMarkdown(selectedDoc.content) : []), [selectedDoc]);
 
+  const [browse, setBrowse] = useState(false);
+  useEffect(() => {
+    setBrowse(false);
+    const target = document.getElementById(window.location.hash.slice(1) || "guide");
+    target?.scrollIntoView?.({ block: "start", behavior: window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
+  }, [docParam]);
+
   const selectDoc = (docId: string): void => {
+    setBrowse(false);
     setSearchParams({ doc: docId });
   };
 
@@ -422,63 +435,31 @@ export function HelpDocsPage(): JSX.Element {
   };
 
   return (
-    <div className="min-h-[calc(100vh-5.25rem)] space-y-5 bg-transparent p-4 text-slate-900 dark:text-white/90 lg:p-6">
-      <Card className="border-white/40 bg-white/45 backdrop-blur-xl dark:border-white/12 dark:bg-white/5">
-        <CardHeader>
-          <div className="flex items-center gap-3">
-            <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-primary/12 text-primary">
-              <HelpCircle className="h-5 w-5" />
-            </div>
-            <div>
-              <CardTitle className="text-2xl">Help Centre</CardTitle>
-              <CardDescription>
-                Browse the FlowState user guides, tutorials, and feature references without leaving the app.
-              </CardDescription>
-            </div>
-          </div>
-        </CardHeader>
-      </Card>
-
-      <div className="grid gap-5 xl:grid-cols-[320px_minmax(0,1fr)]">
-        <aside className="min-h-0">
-          <Card className="sticky top-24 border-white/40 bg-white/45 backdrop-blur-xl dark:border-white/12 dark:bg-white/5">
-            <CardHeader className="pb-3">
-              <div className="flex items-center gap-2 text-sm font-semibold text-foreground">
-                <BookOpen className="h-4 w-4 text-primary" />
-                User Documentation
-              </div>
-              <CardDescription>Open any guide from the directory tree below.</CardDescription>
-            </CardHeader>
-            <CardContent className="max-h-[calc(100dvh-11rem)] overflow-y-auto pr-2">
-              <UserDocTree
-                node={docTree}
-                selectedId={selectedDoc?.id ?? ""}
-                expanded={expandedFolders}
-                onToggleFolder={toggleFolder}
-                onSelectDoc={selectDoc}
-              />
-            </CardContent>
-          </Card>
-        </aside>
-
-        <section className="min-w-0">
-          <Card className="border-white/40 bg-white/45 backdrop-blur-xl dark:border-white/12 dark:bg-white/5">
-            <CardHeader>
-              <CardTitle>{selectedDoc?.title ?? "No document selected"}</CardTitle>
-              <CardDescription>{selectedDoc?.path ?? "Choose a document from the sidebar."}</CardDescription>
-            </CardHeader>
-            <CardContent>
-              {selectedDoc ? (
-                <article className="space-y-5">
-                  {blocks.map((block, index) => (
-                    <Fragment key={`block-${index}`}>{renderBlock(block, index)}</Fragment>
-                  ))}
-                </article>
-              ) : (
-                <p className="text-sm text-muted-foreground">No user docs were found.</p>
-              )}
-            </CardContent>
-          </Card>
+    <div className="mx-auto max-w-6xl py-3 text-fs-ink">
+      <div className="mb-4 flex items-center justify-between gap-2">
+        <p className="flex items-center gap-2 font-semibold"><BookOpen size={18}/>Help Centre</p>
+        <button type="button" className="fs-tool text-fs-action xl:hidden" aria-expanded={browse}
+          aria-controls="guide-index" onClick={() => setBrowse(!browse)}>
+          Browse guides <ChevronDown size={16}/>
+        </button>
+      </div>
+      <div className="grid items-start gap-4 xl:grid-cols-[17rem_minmax(0,1fr)]">
+        <nav id="guide-index" aria-label="Guides" data-fs-surface="glass"
+          className={`min-w-0 overflow-y-auto overscroll-contain rounded-2xl border border-fs-divider p-2 max-h-[52dvh] xl:sticky xl:top-20 xl:block xl:max-h-[calc(100dvh-6rem)] ${browse ? "" : "hidden"}`}>
+          <UserDocTree node={docTree} selectedId={selectedDoc?.id ?? ""} expanded={expandedFolders}
+            onToggleFolder={toggleFolder} onSelectDoc={selectDoc}/>
+        </nav>
+        <section id="guide" data-fs-surface="reading" className="fs-reader min-w-0 scroll-mt-32 rounded-2xl border border-fs-divider p-5 sm:p-8">
+          {selectedDoc ? (
+            <CurrentPath.Provider value={selectedDoc.path}>
+              <article className="space-y-5">
+                {blocks[0]?.type !== "heading" && <h1 className="text-2xl font-semibold">{selectedDoc.title}</h1>}
+                {blocks.map((block, index) => (
+                  <Fragment key={index}>{renderBlock(block, index)}</Fragment>
+                ))}
+              </article>
+            </CurrentPath.Provider>
+          ) : <p>No user docs were found.</p>}
         </section>
       </div>
     </div>

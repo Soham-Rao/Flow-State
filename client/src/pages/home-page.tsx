@@ -15,6 +15,7 @@ import type { AnnouncementAudience, AnnouncementAudienceOptions, AnnouncementDet
 import type { DashboardCardSummary, DashboardSummary } from "@/types/dashboard";
 import type { CommentMentionDetail } from "@/types/mentions";
 import type { InviteSummary } from "@/types/invite";
+import { DueCalendar } from "@/pages/home/due-calendar";
 import { FocusTimerCard } from "@/pages/home/home-page.focus";
 import {
   ActivityHighlightsCard,
@@ -202,7 +203,11 @@ export function HomePage(): JSX.Element {
 
   const onCreateInvite = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault();
-    if (!isAdmin) return;
+    if (!isAdmin || inviteLoading) return;
+    if (inviteEmail.trim() && !event.currentTarget.checkValidity()) {
+      setInviteError("Enter a valid email address or leave it blank.");
+      return;
+    }
     setInviteLoading(true);
     setInviteError(null);
     try {
@@ -261,14 +266,15 @@ export function HomePage(): JSX.Element {
     }
   };
 
+  const summaryRequest = useRef(0);
   const loadSummary = async (): Promise<void> => {
     if (!user) return;
+    const request = ++summaryRequest.current;
     try {
       setSummaryError(null);
-      if (summaryStatus === "idle") {
-        setSummaryStatus("loading");
-      }
+      setSummaryStatus(current => current === "idle" ? "loading" : current);
       const data = await getDashboardSummary();
+      if (request !== summaryRequest.current) return;
       setSummary((prev) => {
         const mergedBoardMentions = mergeBoardMentions(prev?.boardMentions ?? [], data.boardMentions);
         const dismissed = dismissedBoardMentionsRef.current;
@@ -277,6 +283,7 @@ export function HomePage(): JSX.Element {
       });
       setSummaryStatus("ready");
     } catch (error) {
+      if (request !== summaryRequest.current) return;
       const message = error instanceof Error ? error.message : "Failed to load dashboard";
       setSummaryError(message);
       setSummaryStatus("error");
@@ -339,7 +346,7 @@ export function HomePage(): JSX.Element {
 
   const handleSendAnnouncement = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault();
-    if (!announcementCapabilities?.canSend) return;
+    if (announcementSending || !announcementCapabilities?.canSend) return;
     const subject = announcementSubject.trim();
     const body = announcementBody.trim();
     if (!subject || !body) {
@@ -396,6 +403,7 @@ export function HomePage(): JSX.Element {
   const openAnnouncementView = (announcement: AnnouncementDetail): void => {
     setAnnouncementView(announcement);
     if (!announcement.seenAt) {
+      setAnnouncementListError(null);
       const now = Date.now();
       setSummary((prev) => {
         if (!prev) return prev;
@@ -406,7 +414,14 @@ export function HomePage(): JSX.Element {
           ))
         };
       });
-      void markAnnouncementsSeen([announcement.id]);
+      void markAnnouncementsSeen([announcement.id]).catch(() => {
+        setAnnouncementListError("Could not save read status. Open the announcement again to retry.");
+        setSummary(current => current && ({
+          ...current,
+          announcements: current.announcements.map(item => item.id === announcement.id && item.seenAt === now
+            ? { ...item, seenAt: null } : item)
+        }));
+      });
     }
   };
 
@@ -474,25 +489,17 @@ export function HomePage(): JSX.Element {
 
   useEffect(() => {
     if (!isInviteModalOpen) return;
-    const handleKeyDown = (event: KeyboardEvent): void => {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        setIsInviteModalOpen(false);
-      }
-    };
     void loadInvites();
     const interval = window.setInterval(() => {
       void loadInvites();
     }, 5000);
-    window.addEventListener("keydown", handleKeyDown);
     return () => {
-      window.removeEventListener("keydown", handleKeyDown);
       window.clearInterval(interval);
     };
   }, [isInviteModalOpen]);
 
   return (
-    <div className="min-h-[calc(100vh-5.25rem)] space-y-6 bg-transparent p-6 text-slate-900 [&_.text-foreground]:text-slate-900 [&_.text-muted-foreground]:text-slate-600 dark:text-white/90 dark:[&_.text-foreground]:text-white dark:[&_.text-muted-foreground]:text-white/70">
+    <div data-fs-surface="canvas" className="fs-workbench space-y-5">
       <DashboardHeader email={user?.email} canCreateWorkspace={canCreateWorkspace} />
 
       {summaryError && (
@@ -505,8 +512,8 @@ export function HomePage(): JSX.Element {
         />
       )}
 
-      <div className="grid gap-5 lg:grid-cols-[minmax(0,1.1fr)_minmax(0,0.9fr)]">
-        <div className="space-y-5">
+      <div className="work-grid">
+        <div className="work-tasks min-w-0 space-y-4">
           <TaskListCard
             title="Assigned to me"
             description="Cards you are currently responsible for."
@@ -542,12 +549,12 @@ export function HomePage(): JSX.Element {
             loadingText="Loading your cards..."
             emptyText="No created cards yet."
           />
-
-          <div className="grid gap-4 md:grid-cols-2">
-            <BoardMentionsCard mentions={boardMentions} isLoading={summaryStatus === "loading"} />
-            <ThreadMentionsCard mentions={threadMentions} isLoading={summaryStatus === "loading"} />
-          </div>
-
+        </div>
+        <div className="work-agenda min-w-0 space-y-4">
+          <FocusTimerCard storageKey={storageKey} />
+          <DueCalendar cards={[...assignedCards, ...createdCards]} now={nowMs}/>
+        </div>
+        <div className="work-news min-w-0 space-y-4">
           <AnnouncementsCard
             announcements={announcements}
             isLoading={summaryStatus === "loading"}
@@ -566,7 +573,11 @@ export function HomePage(): JSX.Element {
             onOpenCompose={openAnnouncementCompose}
             onOpenView={openAnnouncementView}
           />
-
+          <div className="grid gap-4 2xl:grid-cols-2">
+            <BoardMentionsCard mentions={boardMentions} isLoading={summaryStatus === "loading"} />
+            <ThreadMentionsCard mentions={threadMentions} isLoading={summaryStatus === "loading"} />
+          </div>
+          <ActivityHighlightsCard items={activityHighlights} isLoading={summaryStatus === "loading"} />
           <InvitesCard
             isAdmin={isAdmin}
             inviteEmail={inviteEmail}
@@ -587,12 +598,9 @@ export function HomePage(): JSX.Element {
             onOpenInviteStatus={() => setIsInviteModalOpen(true)}
           />
         </div>
-
-        <div className="space-y-5">
-          <FocusTimerCard storageKey={storageKey} />
-          <SummaryCard weekly={weeklyMetrics} monthly={monthlyMetrics} />
-          <ActivityHighlightsCard items={activityHighlights} isLoading={summaryStatus === "loading"} />
+        <div className="work-team min-w-0 space-y-4">
           <TeamPulseCard activity={activity} status={activityStatus} currentUserId={user?.id ?? null} />
+          <SummaryCard weekly={weeklyMetrics} monthly={monthlyMetrics} />
           <NewJoinersCard joiners={newJoiners} isLoading={summaryStatus === "loading"} />
         </div>
       </div>
@@ -650,30 +658,3 @@ export function HomePage(): JSX.Element {
     </div>
   );
 }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-

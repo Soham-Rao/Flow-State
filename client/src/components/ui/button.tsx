@@ -27,15 +27,25 @@ const buttonVariants = cva(
 
 export interface ButtonProps
   extends React.ButtonHTMLAttributes<HTMLButtonElement>,
-    VariantProps<typeof buttonVariants> {}
+    VariantProps<typeof buttonVariants> {
+  pending?: boolean;
+  material?: boolean;
+}
 
 const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
-  ({ className, variant, size, ...props }, ref) => {
+  ({ className, variant, size, pending, material, ...props }, ref) => {
     return (
       <button
-        className={cn(buttonVariants({ variant, size, className }))}
+        className={cn(buttonVariants({ variant, size }), material && [
+          "fs-focus min-h-11 rounded-fs-control transition-shadow duration-fs-feedback focus-visible:ring-0 disabled:opacity-75",
+          variant === "ghost" ? "text-fs-ink hover:bg-fs-ink/10" :
+            variant === "secondary" ? "border border-fs-edge bg-fs-reading text-fs-ink hover:bg-fs-canvas" :
+              "bg-fs-action text-fs-on-action hover:bg-fs-action hover:shadow-md"
+        ], className)}
         ref={ref}
         {...props}
+        disabled={pending || props.disabled}
+        aria-busy={pending || props["aria-busy"]}
       />
     );
   }

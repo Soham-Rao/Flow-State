@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useNavigate, useParams } from "react-router-dom";
+import { revealTarget } from "@/lib/reveal-target";
+import { useLocation, useNavigate, useParams } from "react-router-dom";
 import { getBoardBackgroundClass, getBoardSurfaceClass } from "@/lib/board-backgrounds";
 import { hasUserPermission } from "@/lib/permissions";
 import { DueReminderToasts, type DueReminderItem } from "@/components/reminders/due-reminder-toast";
@@ -52,6 +53,10 @@ import { useAuthStore } from "@/stores/auth-store";
 
 export function BoardDetailPage(): JSX.Element {
   const { boardId } = useParams<{ boardId: string }>();
+  return <BoardSession key={boardId} boardId={boardId}/>;
+}
+
+function BoardSession({boardId}: { boardId?: string }): JSX.Element {
   const navigate = useNavigate();
   const [board, setBoard] = useState<BoardDetail | null>(null);
   const [loading, setLoading] = useState(true);
@@ -102,7 +107,7 @@ export function BoardDetailPage(): JSX.Element {
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isDeleteBoardOpen, setIsDeleteBoardOpen] = useState(false);
   const [isArchiveBoardOpen, setIsArchiveBoardOpen] = useState(false);
-  const [workspaceUsers, setWorkspaceUsers] = useState<any[]>([]);
+  const [workspaceUsers, setWorkspaceUsers] = useState<Awaited<ReturnType<typeof getWorkspaceUsers>>>([]);
   const [boardMembersWithOverrides, setBoardMembersWithOverrides] = useState<BoardMemberSummary[]>([]);
   const [listToDelete, setListToDelete] = useState<BoardList | null>(null);
   const [cardToDelete, setCardToDelete] = useState<BoardCard | null>(null);
@@ -111,6 +116,32 @@ export function BoardDetailPage(): JSX.Element {
   const [checklistToDelete, setChecklistToDelete] = useState<Checklist | null>(null);
   const [checklistItemToDelete, setChecklistItemToDelete] = useState<{ item: ChecklistItem; cardId: string } | null>(null);
   useBoardCommentMentions(board);
+  const { hash, key } = useLocation();
+  const revealed = useRef<string>();
+  useEffect(() => {
+    if (!board || board.id !== boardId || !/^#(card|comment)-/.test(hash) || revealed.current === key) return;
+    const id = hash.slice(1);
+    const target = document.getElementById(id);
+    if (target) {
+      revealed.current = key;
+      revealTarget(target);
+      return;
+    }
+    // A mention may be beyond the two notes shown in a collapsed group.
+    if (!hash.startsWith("#comment-")) return;
+    const matches = (comment: BoardComment) => comment.id === hash.slice(9);
+    for (const list of board.lists ?? []) {
+      if (!expandedListCommentGroups.has(list.id) && list.comments?.some(matches)) {
+        setExpandedListCommentGroups(previous => new Set(previous).add(list.id));
+        break;
+      }
+      const card = list.cards?.find(item => item.comments?.some(matches));
+      if (card && !expandedCardCommentGroups.has(card.id)) {
+        setExpandedCardCommentGroups(previous => new Set(previous).add(card.id));
+        break;
+      }
+    }
+  }, [board, boardId, hash, key, expandedListCommentGroups, expandedCardCommentGroups]);
 
   const loadBoardActivity = useActivityStore((state) => state.loadBoard);
   const socketStatus = useSocketStore((state) => state.status);
@@ -131,8 +162,7 @@ export function BoardDetailPage(): JSX.Element {
   const listInputRefs = useRef<Record<string, HTMLInputElement | null>>({});
   const checklistSectionRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const attachmentInputRef = useRef<HTMLInputElement | null>(null);
-  const cardAutoSaveTimeoutRef = useRef<number | null>(null);
-  const lastSyncedCardRef = useRef<CardDraft | null>(null);
+
   const savedShowTimeoutRef = useRef<number | null>(null);
   const savedHideTimeoutRef = useRef<number | null>(null);
   const lastSyncedBoardRef = useRef<BoardDraft | null>(null);
@@ -220,12 +250,7 @@ export function BoardDetailPage(): JSX.Element {
       savedHideTimeoutRef.current = null;
     }
   }, []);
-  const clearCardAutosaveTimeout = useCallback((): void => {
-    if (cardAutoSaveTimeoutRef.current !== null) {
-      window.clearTimeout(cardAutoSaveTimeoutRef.current);
-      cardAutoSaveTimeoutRef.current = null;
-    }
-  }, []);
+
   const triggerSavedNotice = useCallback((): void => {
     setShowSavedNotice(false);
     clearSavedNoticeTimers();
@@ -237,7 +262,7 @@ export function BoardDetailPage(): JSX.Element {
     }, SAVED_TOAST_SHOW_DELAY_MS);
   }, [clearSavedNoticeTimers]);
 
-  const { activeCardId, activeCard, activeList, onDragStart, onDragOver, onDragEnd } = useBoardDragAndDrop({
+  const { activeCardId, activeCard, activeList, target, onMove, onDragCancel, onDragStart, onDragOver, onDragEnd } = useBoardDragAndDrop({
     board,
     boardId,
     orderedLists,
@@ -263,22 +288,33 @@ export function BoardDetailPage(): JSX.Element {
     setArchiveRetentionMinutesPart(nextParts.minutes);
   }, []);
 
+  const syncedLabels = useRef<Record<string, BoardLabel>>({});
   const hydrateBoardState = useCallback((data: BoardDetail): void => {
     const sortedLists = sortBoardListsWithCards(data.lists ?? []);
     setBoard({ ...data, lists: sortedLists });
-    setBoardName(data.name);
-    setBoardDescription(data.description ?? "");
-    setBoardBackground(data.background);
-    setRetentionMode(data.retentionMode ?? "card_and_attachments");
-    const retentionParts = splitRetentionMinutes(data.retentionMinutes ?? MIN_RETENTION_MINUTES);
-    setRetentionDays(retentionParts.days);
-    setRetentionHours(retentionParts.hours);
-    setRetentionMinutesPart(retentionParts.minutes);
-    const archiveRetentionParts = splitRetentionMinutes(data.archiveRetentionMinutes ?? 1);
-    setArchiveRetentionDays(archiveRetentionParts.days);
-    setArchiveRetentionHours(archiveRetentionParts.hours);
-    setArchiveRetentionMinutesPart(archiveRetentionParts.minutes);
-    setListNameDrafts(Object.fromEntries(sortedLists.map((list) => [list.id, list.name])));
+    const local = currentDraftBoardRef.current;
+    const saved = lastSyncedBoardRef.current;
+    const dirty = local && saved && JSON.stringify(local) !== JSON.stringify(saved);
+    if (!dirty) {
+      setBoardName(data.name);
+      setBoardDescription(data.description ?? "");
+      setBoardBackground(data.background);
+      setRetentionMode(data.retentionMode ?? "card_and_attachments");
+      const retentionParts = splitRetentionMinutes(data.retentionMinutes ?? MIN_RETENTION_MINUTES);
+      setRetentionDays(retentionParts.days);
+      setRetentionHours(retentionParts.hours);
+      setRetentionMinutesPart(retentionParts.minutes);
+      const archiveRetentionParts = splitRetentionMinutes(data.archiveRetentionMinutes ?? 1);
+      setArchiveRetentionDays(archiveRetentionParts.days);
+      setArchiveRetentionHours(archiveRetentionParts.hours);
+      setArchiveRetentionMinutesPart(archiveRetentionParts.minutes);
+    }
+    const names = Object.fromEntries(sortedLists.map(list => [list.id,list.name]));
+    const previousNames = listSyncedNamesRef.current;
+    listSyncedNamesRef.current = names;
+    setListNameDrafts(previous => Object.fromEntries(sortedLists.map(list => [
+      list.id, previous[list.id] !== undefined && previous[list.id] !== previousNames[list.id] ? previous[list.id] : list.name
+    ])));
     const syncedDraft: BoardDraft = {
       name: data.name,
       description: data.description ?? "",
@@ -288,12 +324,18 @@ export function BoardDetailPage(): JSX.Element {
       archiveRetentionMinutes: data.archiveRetentionMinutes ?? 1,
     };
     lastSyncedBoardRef.current = syncedDraft;
-    currentDraftBoardRef.current = syncedDraft;
+    if (!dirty) currentDraftBoardRef.current = syncedDraft;
+    else lastSyncedBoardRef.current = saved;
     initializedBoardRef.current = true;
     const labels = data.labels ?? [];
-    setLabelDrafts(Object.fromEntries(labels.map((label) => [label.id, label.name])));
-    setLabelColorDrafts(Object.fromEntries(labels.map((label) => [label.id, label.color])));
-    setLabelSavingIds(new Set());
+    const oldLabels = syncedLabels.current;
+    syncedLabels.current = Object.fromEntries(labels.map(label => [label.id,label]));
+    setLabelDrafts(previous => Object.fromEntries(labels.map(label => [
+      label.id, previous[label.id] !== undefined && previous[label.id] !== oldLabels[label.id]?.name ? previous[label.id] : label.name
+    ])));
+    setLabelColorDrafts(previous => Object.fromEntries(labels.map(label => [
+      label.id, previous[label.id] && previous[label.id] !== oldLabels[label.id]?.color ? previous[label.id] : label.color
+    ])));
     setNewCardTitles((current) => {
       const next = { ...current };
       for (const list of sortedLists) {
@@ -344,6 +386,7 @@ export function BoardDetailPage(): JSX.Element {
   const {
     runListNameAutosave,
     scheduleLabelAutosave,
+    cancelLabelSave,
   } = useBoardDetailAutosave({
     boardId,
     boardName,
@@ -362,9 +405,9 @@ export function BoardDetailPage(): JSX.Element {
     setLabelColorDrafts,
     setLabelSavingIds,
     triggerSavedNotice,
-    hydrateBoardState,
+
     clearSavedNoticeTimers,
-    clearCardAutosaveTimeout,
+
     listSyncedNamesRef,
     lastSyncedBoardRef,
     currentDraftBoardRef,
@@ -620,7 +663,7 @@ export function BoardDetailPage(): JSX.Element {
   } = useBoardDetailCardHandlers({
     boardMembers,
     selectedCardWithList,
-    selectedCardId,
+
     cardDraft,
     cardToDelete,
     setBoard,
@@ -640,8 +683,7 @@ export function BoardDetailPage(): JSX.Element {
     setIsUploadingAttachments,
     setScrollToChecklistId,
     setCardToDelete,
-    lastSyncedCardRef,
-    cardAutoSaveTimeoutRef,
+
     checklistSectionRefs,
     scrollToChecklistId,
     checklistTitleDrafts,
@@ -653,7 +695,7 @@ export function BoardDetailPage(): JSX.Element {
     checklistItemToDelete,
     isArchivedOpen,
     loadArchivedLists,
-    clearCardAutosaveTimeout
+
   });
   const viewState = {
     loading,
@@ -726,6 +768,7 @@ export function BoardDetailPage(): JSX.Element {
     labelToDelete,
     listToDelete,
     nowMs,
+    target,
     activeCardId,
     activeCard,
     activeList,
@@ -777,6 +820,8 @@ export function BoardDetailPage(): JSX.Element {
     openCardEditor,
     onToggleChecklistItem,
     onDownloadAllAttachments,
+    onMove,
+    onDragCancel,
     onDragStart,
     onDragOver,
     onDragEnd,
@@ -842,7 +887,10 @@ export function BoardDetailPage(): JSX.Element {
     onDeleteComment,
     onDeleteChecklist,
     onDeleteChecklistItem,
-    onDeleteLabel,
+    onDeleteLabel: async () => {
+      if (labelToDelete) cancelLabelSave(labelToDelete.id);
+      await onDeleteLabel();
+    },
     onDeleteList,
     onDismissPermissionError: () => setPermissionError(null),
   };
@@ -863,22 +911,3 @@ export function BoardDetailPage(): JSX.Element {
     </>
   );
 }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-

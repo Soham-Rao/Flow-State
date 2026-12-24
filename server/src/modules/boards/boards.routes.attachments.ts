@@ -1,5 +1,5 @@
 import { Router } from "express";
-import multer from "multer";
+import { uploadFiles } from "../../middleware/workspace-upload.js";
 
 import { assertBoardPermission } from "../../utils/access-control.js";
 import {
@@ -11,9 +11,8 @@ import { getAttachmentBoardContext, getCardBoardContext } from "./boards.service
 
 export const boardsAttachmentsRouter = Router();
 
-const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 15 * 1024 * 1024 } });
 
-boardsAttachmentsRouter.post("/cards/:cardId/attachments", upload.array("files", 10), async (req, res, next) => {
+boardsAttachmentsRouter.post("/cards/:cardId/attachments", uploadFiles, async (req, res, next) => {
   try {
     const { boardId } = await getCardBoardContext(req.params.cardId);
     await assertBoardPermission(req.auth!.userId, "upload_files", boardId);

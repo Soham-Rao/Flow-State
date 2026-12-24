@@ -1,45 +1,62 @@
-import { DndContext, DragEndEvent, DragOverEvent, DragOverlay, DragStartEvent, PointerSensor, closestCenter, useSensor, useSensors } from "@dnd-kit/core";
-import { SortableContext, verticalListSortingStrategy } from "@dnd-kit/sortable";
-import { Archive, GripVertical, Pencil, Plus, Trash2 } from "lucide-react";
+import { DndContext, DragEndEvent, DragOverEvent, DragOverlay, DragStartEvent, PointerSensor, pointerWithin, closestCenter, type CollisionDetection, useSensor, useSensors } from "@dnd-kit/core";
+import { SortableContext } from "@dnd-kit/sortable";
+import { Ellipsis, GripVertical, MessageSquareText, Palette, Pencil, Plus } from "lucide-react";
 import type React from "react";
+import { createPortal } from "react-dom";
+import { ActionMenu, ChoiceField } from "@/components/ui/choice-controls";
+import { TextField } from "@/components/ui/text-field";
+import { DateControl } from "@/components/ui/date-control";
+import { BoardMoves, MoveList } from "./board-moves";
+import type { MoveItem } from "./board-detail-page.drag";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { MentionsField } from "@/components/mentions/mentions-input";
 import { Input } from "@/components/ui/input";
 import { useAuthStore } from "@/stores/auth-store";
-import { CardSummary, CommentNote, ListDropZone, SortableCard, SortableListContainer, isCommentMentionUnread } from "@/pages/boards/board-detail-page.components";
-import { clampYearInDateInput, coverColorSurfaceClasses, toListDragId } from "@/pages/boards/board-detail-page.utils";
+import { CommentNote, ListDropZone, SortableCard, SortableListContainer, isCommentMentionUnread } from "@/pages/boards/board-detail-page.components";
+import { isListDragId, toListDragId } from "@/pages/boards/board-detail-page.utils";
 import type { BoardCard, BoardComment, BoardList, BoardMember, ChecklistItem } from "@/types/board";
-import { boardGlassCard, boardGlassFrame, boardGlassInput, boardGlassPill, boardGlassStrong, boardGlassSubtle } from "@/pages/boards/board-glass.styles";
+import { boardGlassPill } from "@/pages/boards/board-glass.styles";
 
-const LIST_TINT_OPTIONS = [
-  { id: "default", label: "Neutral", className: "" },
-  {
-    id: "sky",
-    label: "Sky",
-    className:
-      "bg-[linear-gradient(135deg,rgba(56,189,248,0.16),rgba(14,116,144,0.10)),repeating-linear-gradient(135deg,rgba(255,255,255,0.14)_0_6px,rgba(255,255,255,0)_6px_12px)] dark:bg-[linear-gradient(135deg,rgba(56,189,248,0.22),rgba(14,116,144,0.14)),repeating-linear-gradient(135deg,rgba(255,255,255,0.08)_0_6px,rgba(255,255,255,0)_6px_12px)]"
-  },
-  {
-    id: "mint",
-    label: "Mint",
-    className:
-      "bg-[linear-gradient(135deg,rgba(52,211,153,0.16),rgba(16,185,129,0.10)),repeating-linear-gradient(135deg,rgba(255,255,255,0.12)_0_6px,rgba(255,255,255,0)_6px_12px)] dark:bg-[linear-gradient(135deg,rgba(52,211,153,0.22),rgba(16,185,129,0.14)),repeating-linear-gradient(135deg,rgba(255,255,255,0.08)_0_6px,rgba(255,255,255,0)_6px_12px)]"
-  },
-  {
-    id: "amber",
-    label: "Amber",
-    className:
-      "bg-[linear-gradient(135deg,rgba(251,191,36,0.16),rgba(245,158,11,0.10)),repeating-linear-gradient(135deg,rgba(255,255,255,0.12)_0_6px,rgba(255,255,255,0)_6px_12px)] dark:bg-[linear-gradient(135deg,rgba(251,191,36,0.22),rgba(245,158,11,0.14)),repeating-linear-gradient(135deg,rgba(255,255,255,0.08)_0_6px,rgba(255,255,255,0)_6px_12px)]"
-  },
-  {
-    id: "plum",
-    label: "Plum",
-    className:
-      "bg-[linear-gradient(135deg,rgba(168,85,247,0.16),rgba(147,51,234,0.10)),repeating-linear-gradient(135deg,rgba(255,255,255,0.12)_0_6px,rgba(255,255,255,0)_6px_12px)] dark:bg-[linear-gradient(135deg,rgba(168,85,247,0.22),rgba(147,51,234,0.14)),repeating-linear-gradient(135deg,rgba(255,255,255,0.08)_0_6px,rgba(255,255,255,0)_6px_12px)]"
-  }
-] as const;
+const tints = ["Neutral", "Sky", "Mint", "Amber", "Plum"];
+
+// Keep closest-center ordering, limited to actual pointer hits inside the scroll viewport.
+// A release in the toolbar or a gap is not a drop on the nearest distant lane.
+const boardCollision: CollisionDetection = args => {
+  if (!args.pointerCoordinates) return closestCenter(args);
+  const { x, y } = args.pointerCoordinates;
+  const hits = pointerWithin(args).map(hit => hit.id);
+  const lanes = args.droppableContainers.filter(item => hits.includes(item.id) && isListDragId(item.id));
+  const viewport = lanes[0]?.node.current?.parentElement?.getBoundingClientRect();
+  if (!viewport || x < viewport.left || x > viewport.right || y < viewport.top || y > viewport.bottom) return [];
+  const cards = args.droppableContainers.filter(item => hits.includes(item.id) && !isListDragId(item.id));
+  return closestCenter({ ...args, droppableContainers: isListDragId(args.active.id) || !cards.length ? lanes : cards });
+};
+
+function AddCard({ members, assignee, setAssignee, date, setDate, title, setTitle, submit }: {
+  members: BoardMember[]; assignee: string; setAssignee: (value: string) => void;
+  date: string; setDate: (value: string) => void; title: string; setTitle: (value: string) => void;
+  submit: (event: React.FormEvent<HTMLFormElement>) => void;
+}) {
+  const [invalid, setInvalid] = useState(false);
+  return <details className="lane-add" onToggle={event => {
+    const panel = event.currentTarget;
+    if (!panel.open) return;
+    panel.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+    panel.querySelector("input")?.focus({ preventScroll: true });
+  }}>
+    <summary><Plus size={16}/>Add card</summary>
+    <form noValidate className="grid gap-3 rounded-xl bg-fs-reading p-3" onSubmit={submit}>
+      <TextField label="Card title" placeholder="New card title" value={title} onChange={e => setTitle(e.target.value)}/>
+      <DateControl label="Card due date" withTime value={date} onChange={setDate} onIncompleteChange={setInvalid}/>
+      <ChoiceField label="Card assignee" placeholder="Assign to…" value={assignee} onChange={setAssignee}
+        options={members.map(member => ({label:member.displayName || member.username || member.email,value:member.id}))}/>
+      <Button material type="submit" disabled={invalid || !title.trim() || !date || !assignee}>Add Card</Button>
+    </form>
+  </details>;
+}
+
 export function BoardListsSection({
   nowMs,
   retentionMinutes,
@@ -85,6 +102,7 @@ export function BoardListsSection({
   activeCardId,
   activeCard,
   activeList,
+  onMove, onDragCancel, target,
   onDragStart,
   onDragOver,
   onDragEnd,
@@ -133,6 +151,9 @@ export function BoardListsSection({
   activeCardId: string | null;
   activeCard: BoardCard | null;
   activeList: BoardList | null;
+  onMove: MoveItem;
+  target: string | null;
+  onDragCancel: () => void;
   onDragStart: (event: DragStartEvent) => void;
   onDragOver: (event: DragOverEvent) => void;
   onDragEnd: (event: DragEndEvent) => void;
@@ -142,143 +163,82 @@ export function BoardListsSection({
   );
   const currentUserId = useAuthStore((state) => state.user?.id);
   const [listTintById, setListTintById] = useState<Record<string, string>>({});
-  const [openTintFor, setOpenTintFor] = useState<string | null>(null);
-
-  const setListTint = (listId: string, tintId: string) => {
-    setListTintById((current) => ({ ...current, [listId]: tintId }));
-    setOpenTintFor(null);
-  };
   return (
-    <>
-      <Card className={boardGlassCard}>
-        <CardHeader>
-          <CardTitle>Create List</CardTitle>
-        </CardHeader>
-        <CardContent>
-          <form className="grid gap-3 sm:grid-cols-[1fr_auto_auto]" onSubmit={onCreateList}>
+    <BoardMoves.Provider value={{lists: orderedLists, move: onMove}}>
+      <details className="board-add-list" onKeyDown={event => {
+        if (event.key !== "Escape") return;
+        event.currentTarget.open = false;
+        event.currentTarget.querySelector("summary")?.focus();
+      }}>
+        <summary><Plus size={16}/>New list</summary>
+        <form className="flex flex-wrap items-center gap-3" onSubmit={onCreateList}>
             <Input
               value={newListName}
               onChange={(e) => onNewListNameChange(e.target.value)}
-              placeholder="List name"
-              className={boardGlassInput}
+              placeholder="List name" aria-label="List name"
+              className="min-h-11 min-w-0 flex-1 border-fs-edge bg-fs-reading"
             />
             <label className="flex items-center gap-2 text-sm text-muted-foreground">
-              <input type="checkbox" checked={newListDone} onChange={(e) => onNewListDoneChange(e.target.checked)} />
+              <input className="entry-consent h-5 w-5" type="checkbox" checked={newListDone} onChange={(e) => onNewListDoneChange(e.target.checked)} />
               Done list
             </label>
-            <Button type="submit" className={boardGlassPill}>Add list</Button>
+            <Button material type="submit" disabled={!newListName.trim()}>Add list</Button>
           </form>
-        </CardContent>
-      </Card>
-      <div>
-        <p className="mb-3 text-xs uppercase tracking-wide text-muted-foreground">Drag lists to reorder</p>
+      </details>
+      <div className="board-lanes">
         {/* DndContext wraps all lists so cards can drag across them */}
         <DndContext
           sensors={cardSensors}
-          collisionDetection={closestCenter}
+          collisionDetection={boardCollision}
+          onDragCancel={onDragCancel}
           onDragStart={onDragStart}
           onDragOver={onDragOver}
           onDragEnd={onDragEnd}
         >
-          <SortableContext
+          <SortableContext strategy={() => null}
             items={orderedLists.map((list) => toListDragId(list.id))}
           >
-            <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+            <div className="lane-strip" aria-label="Board lists" role="region" tabIndex={0}>
               {orderedLists.map((list) => {
-                const listTint = listTintById[list.id] ?? "default";
+                const listTint = listTintById[list.id] ?? "Neutral";
                 const assignedCount = currentUserId && !list.isDoneList
                   ? list.cards.filter((card) => !card.archivedAt && card.assignees?.some((assignee) => assignee.id === currentUserId)).length
                   : 0;
-                const listTintClass = LIST_TINT_OPTIONS.find((option) => option.id === listTint)?.className ?? "";
+                const hovered = target === list.id || list.cards.some(card => card.id === target);
                 return (
                   <SortableListContainer key={list.id} listId={list.id}>
                     {({ dragHandleProps }) => (
-                      <Card className={`flex max-h-[calc(100dvh-9rem)] min-h-[24rem] flex-col overflow-hidden ${boardGlassCard} ${listTintClass}`}>
-                        <CardHeader className="pb-3">
-  <div className="flex items-center justify-between gap-2">
-    <div className="flex items-center gap-2">
-      <CardTitle className="text-base font-semibold">
-        {listNameDrafts[list.id] ?? list.name}
-      </CardTitle>
-      {assignedCount > 0 && (
-        <span className="rounded-full bg-sky-500/90 px-2 py-0.5 text-[10px] font-semibold text-white">
-          {assignedCount}
-        </span>
-      )}
-    </div>
-    <div className="flex items-center gap-1">
-                            <Button
-                              type="button" variant="ghost" size="sm" className="h-8 w-8 p-0"
-                              onClick={() => { void onToggleListEdit(list); }}
-                              title={editingListId === list.id ? "Done editing" : "Edit list name"}
-                            >
-                              <Pencil className="h-4 w-4" />
-                            </Button>
-                            <Button
-                              type="button" variant="ghost" size="sm"
-                              className="h-8 w-8 p-0 text-red-600 hover:text-red-700"
-                              onClick={() => onDeleteList(list)}
-                              title="Delete list"
-                            >
-                              <Trash2 className="h-4 w-4" />
-                            </Button>
-                            <div className="relative" data-tint-popover={list.id}>
-                              <button
-                                type="button"
-                                className={`flex h-8 w-8 items-center justify-center rounded-full border ${boardGlassPill}`}
-                                onClick={() => setOpenTintFor((current) => (current === list.id ? null : list.id))}
-                                title="Change list color"
-                                aria-label="Change list color"
-                              >
-                                <span
-                                  className={`h-3.5 w-3.5 rounded-full border border-white/40 shadow-sm ${
-                                    listTintClass ? listTintClass : "bg-white/40 dark:bg-white/10"
-                                  }`}
-                                />
-                              </button>
-                              {openTintFor === list.id && (
-                                <div className={`absolute right-0 top-full z-20 mt-2 w-40 rounded-lg p-2 ${boardGlassStrong}`}>
-                                  {LIST_TINT_OPTIONS.map((option) => (
-                                    <button
-                                      key={option.id}
-                                      type="button"
-                                      className={`flex w-full items-center gap-2 rounded-md px-2 py-1 text-xs text-muted-foreground hover:text-foreground ${boardGlassSubtle}`}
-                                      onClick={() => setListTint(list.id, option.id)}
-                                    >
-                                      <span
-                                        className={`h-3 w-3 rounded-full border border-white/40 ${
-                                          option.className || "bg-white/40 dark:bg-white/10"
-                                        }`}
-                                      />
-                                      {option.label}
-                                    </button>
-                                  ))}
-                                </div>
-                              )}
+                      <Card data-fs-surface="glass" className="board-lane" data-tint={listTint} data-target={hovered || undefined}>
+                        <CardHeader className="lane-heading">
+                          <div className="flex items-center justify-between gap-1">
+                            <CardTitle className="lane-name">
+                              <span className={list.isDoneList ? "lane-dot done" : "lane-dot"}/>
+                              {listNameDrafts[list.id] ?? list.name}
+                              <span className="lane-count">{list.cards.length}<span className="sr-only"> cards</span></span>
+                            </CardTitle>
+                            <div className="lane-controls">
+                              <button type="button" title={editingListId === list.id ? "Done editing" : "Edit list name"}
+                                onClick={() => void onToggleListEdit(list)}><Pencil size={15}/></button>
+                              <ActionMenu trigger={<button type="button" aria-label="Change list color"><Palette size={16}/></button>}
+                                actions={tints.map(tint => ({label:tint, trailing:<span aria-hidden="true" className="lane-swatch" data-tint={tint}/>, onSelect: () => setListTintById(prev => ({...prev,[list.id]:tint}))}))}/>
+                              <MoveList list={list}/>
+                              <ActionMenu
+                                trigger={<button type="button" aria-label={"More actions for " + list.name}><Ellipsis size={17}/></button>}
+                                actions={[
+                                  { label: "Archive list", onSelect: () => void onArchiveList(list.id) },
+                                  { label: "Delete list", onSelect: () => onDeleteList(list) }
+                                ]}
+                              />
+                              <button type="button" {...dragHandleProps} title="Drag to reorder list" aria-label={"Drag list " + list.name}
+                                className="touch-none cursor-grab active:cursor-grabbing"><GripVertical size={16}/></button>
                             </div>
-                            <Button
-                              type="button" variant="ghost" size="sm"
-                              className="h-8 w-8 p-0 text-amber-600 hover:text-amber-700"
-                              onClick={() => { void onArchiveList(list.id); }}
-                              title="Archive list"
-                            >
-                              <Archive className="h-4 w-4" />
-                            </Button>
-                            <button
-                              type="button"
-                              {...dragHandleProps}
-                              className="rounded-md p-1 text-muted-foreground hover:bg-white/20 dark:hover:bg-white/10 cursor-grab active:cursor-grabbing"
-                              title="Drag to reorder list"
-                            >
-                              <GripVertical className="h-4 w-4" />
-                            </button>
-                          </div>
                           </div>
                         </CardHeader>
-                        <CardContent className="min-h-0 flex-1 space-y-3 overflow-y-auto pr-2">
+                        <CardContent className="lane-scroll">
                         {editingListId === list.id && (
                           <div className="space-y-2">
                             <Input
+                              aria-label="Edit list name"
                               ref={(node) => { listInputRefs.current[list.id] = node; }}
                               value={listNameDrafts[list.id] ?? list.name}
                               onChange={(e) => {
@@ -294,15 +254,15 @@ export function BoardListsSection({
                             </p>
                           </div>
                         )}
-                        <div className="flex items-center justify-between text-xs text-muted-foreground">
-                          <span>{list.isDoneList ? "Done list" : "Active list"}</span>
+                        <div className="lane-state">
+                          {assignedCount > 0 && <span>{assignedCount} mine</span>}
                           <button type="button" className="underline underline-offset-2"
                             onClick={() => void onToggleDone(list.id, list.isDoneList)}>
-                            Toggle
+                            {list.isDoneList ? "Mark active" : "Mark as done list"}
                           </button>
                         </div>
-                        <div className="space-y-2">
-                          <p className="text-[10px] uppercase tracking-wide text-muted-foreground">Notes</p>
+                        <details className="lane-notes" open={Boolean(list.comments?.length)}>
+                          <summary><MessageSquareText size={14}/> Notes {list.comments?.length || ""}</summary>
                           {(() => {
                             const listComments = list.comments ?? [];
                             const showAll = expandedListCommentGroups.has(list.id);
@@ -354,20 +314,20 @@ export function BoardListsSection({
                               Note
                             </Button>
                           </form>
-                        </div>
-                        <div className="space-y-2">
-                          <p className="text-[10px] uppercase tracking-wide text-muted-foreground">Cards</p>
+                        </details>
+                        <div className="lane-items">
                           <SortableContext
                             items={list.cards.map((c) => c.id)}
-                            strategy={verticalListSortingStrategy}
+                            strategy={() => null}
                           >
-                            <div className={`space-y-2 rounded-md border border-dashed p-2 ${boardGlassSubtle}`}>
+                            <div className="space-y-2">
                             {list.cards.length === 0 ? (
                               <ListDropZone listId={list.id} isCardDrag={activeCardId !== null} />
                             ) : (
                               list.cards.map((card) => (
                                 <SortableCard
                                   key={card.id}
+                                  highlighted={target === card.id && card.id !== activeCardId}
                                   card={card}
                                   onEdit={openCardEditor}
                                   nowMs={nowMs}
@@ -387,46 +347,10 @@ export function BoardListsSection({
                             </div>
                           </SortableContext>
                         </div>
-                        <form
-                          className="grid gap-2"
-                          onSubmit={(e) => { void onCreateCard(list.id, e); }}
-                        >
-                          <Input
-                            value={newCardTitles[list.id] ?? ""}
-                            onChange={(e) => onCardTitleChange(list.id, e.target.value)}
-                            placeholder="New card title"
-                            className={boardGlassInput}
-                            required
-                          />
-                          <div className="grid gap-2 sm:grid-cols-2">
-                            <Input
-                              type="datetime-local"
-                              value={newCardDueDates[list.id] ?? ""}
-                              onChange={(e) => onCardDueDateChange(list.id, clampYearInDateInput(e.target.value))}
-                              className={boardGlassInput}
-                              aria-label="Card due date"
-                              required
-                            />
-                            <select
-                              value={newCardAssigneeIds[list.id] ?? ""}
-                              onChange={(e) => onCardAssigneeChange(list.id, e.target.value)}
-                              className={`h-10 rounded-md px-3 text-sm ${boardGlassInput}`}
-                              aria-label="Card assignee"
-                              required
-                            >
-                              <option value="" disabled>Assign to...</option>
-                              {boardMembers.map((member) => (
-                                <option key={member.id} value={member.id}>
-                                  {member.displayName || member.username || member.email}
-                                </option>
-                              ))}
-                            </select>
-                          </div>
-                          <Button type="submit" className={`gap-1 ${boardGlassPill}`}>
-                            <Plus className="h-4 w-4" />
-                            Add Card
-                          </Button>
-                        </form>
+                        <AddCard members={boardMembers} title={newCardTitles[list.id] ?? ""} setTitle={value => onCardTitleChange(list.id,value)}
+                          date={newCardDueDates[list.id] ?? ""} setDate={value => onCardDueDateChange(list.id,value)}
+                          assignee={newCardAssigneeIds[list.id] ?? ""} setAssignee={value => onCardAssigneeChange(list.id,value)}
+                          submit={event => void onCreateCard(list.id,event)}/>
                         </CardContent>
                     </Card>
                   )}
@@ -435,75 +359,15 @@ export function BoardListsSection({
             })}
             </div>
           </SortableContext>
-          {/* The floating card that follows your cursor */}
-          <DragOverlay dropAnimation={{ duration: 150, easing: "ease" }}>
-            {activeCard ? (
-              <div className={`rotate-1 rounded-md ${boardGlassFrame} ${coverColorSurfaceClasses[activeCard.coverColor ?? "none"]} bg-white/10 dark:bg-black/25 px-3 py-2 shadow-2xl opacity-95 ring-2 ring-primary/30`}>
-                <CardSummary
-                  card={activeCard}
-                  nowMs={nowMs}
-                  retentionMinutes={retentionMinutes}
-                  showChecklists={false}
-                  expandedCommentIds={expandedCommentIds}
-                  onToggleComment={toggleCommentExpanded}
-                  onReact={onToggleCommentReaction}
-                  onDeleteComment={(comment) => onDeleteComment(comment)}
-                  expandedCardCommentGroups={expandedCardCommentGroups}
-                  onToggleCardCommentGroup={onToggleCardCommentGroup}
-                />
-              </div>
-            ) : activeList ? (
-              <div className={`w-80 rotate-1 rounded-xl p-4 shadow-2xl opacity-95 ring-2 ring-primary/30 ${boardGlassStrong}`}>
-                <p className="text-sm font-semibold text-foreground">{activeList.name}</p>
-                <p className="text-xs text-muted-foreground">{activeList.cards.length} cards</p>
-              </div>
-            ) : null}
-          </DragOverlay>
+          {createPortal(
+            <DragOverlay dropAnimation={{ duration: 150, easing: "ease" }} style={{pointerEvents:"none"}}>
+              {(activeCard || activeList) && <div aria-hidden="true" data-fs-surface="floating" className="board-preview">
+                {activeCard?.title ?? activeList?.name}
+                {activeList && <p className="text-xs text-fs-muted">{activeList.cards.length} cards</p>}
+              </div>}
+            </DragOverlay>, document.body)}
         </DndContext>
       </div>
-    </>
+    </BoardMoves.Provider>
   );
 }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-

@@ -103,6 +103,7 @@ export interface BoardDetailPageViewProps {
     labelToDelete: BoardLabel | null;
     listToDelete: BoardList | null;
     nowMs: number;
+    target: string | null;
     activeCardId: string | null;
     activeCard: BoardCard | null;
     activeList: BoardList | null;
@@ -142,6 +143,8 @@ export interface BoardDetailPageViewProps {
     openCardEditor: (card: BoardCard, checklistId?: string) => void;
     onToggleChecklistItem: (cardId: string, checklistId: string, item: ChecklistItem, nextValue: boolean) => void;
     onDownloadAllAttachments: (card: BoardCard) => Promise<void>;
+    onMove: import("./board-detail-page.drag").MoveItem;
+    onDragCancel: () => void;
     onDragStart: (event: DragStartEvent) => void;
     onDragOver: (event: DragOverEvent) => void;
     onDragEnd: (event: DragEndEvent) => void;
@@ -226,8 +229,9 @@ export function BoardDetailPageView({ state, refs, actions }: BoardDetailPageVie
   const boardComments = state.board.comments ?? [];
   return (
     <>
-      <div className={`-mx-4 -mb-1 -mt-1.5 min-w-0 space-y-6 px-4 py-4 lg:-mx-6 lg:-mb-2 lg:-mt-2 lg:px-6 lg:py-6 ${state.activeSurfaceClass}`}>
+      <div data-fs-surface="canvas" className={`board-work -mx-4 -mb-1 -mt-1.5 min-w-0 px-4 py-4 lg:-mx-6 lg:-mb-2 lg:-mt-2 lg:px-6 lg:py-6 ${state.activeSurfaceClass}`}>
         <BoardHeaderSection
+          activity={<BoardActivityPanel boardId={state.board.id} />}
           activeBannerClass={state.activeBannerClass}
           boardName={state.boardName}
           assignedCount={state.boardAssignedCount}
@@ -240,7 +244,7 @@ export function BoardDetailPageView({ state, refs, actions }: BoardDetailPageVie
           newBoardComment={state.newBoardComment}
           onNewBoardCommentChange={actions.onNewBoardCommentChange}
           onCreateBoardComment={actions.onCreateBoardComment}
-          boardMembers={state.boardMembers.map((m) => m.user as any)}
+          boardMembers={state.boardMembers.map((m) => m.user as BoardMember)}
           onOpenArchivedLists={actions.onOpenArchivedLists}
           error={state.error}
         />
@@ -273,7 +277,7 @@ export function BoardDetailPageView({ state, refs, actions }: BoardDetailPageVie
           newListCommentDrafts={state.newListCommentDrafts}
           onListCommentDraftChange={actions.onListCommentDraftChange}
           onCreateListComment={actions.onCreateListComment}
-          boardMembers={state.boardMembers.map((m) => m.user as any)}
+          boardMembers={state.boardMembers.map((m) => m.user as BoardMember)}
           newCardTitles={state.newCardTitles}
           newCardDueDates={state.newCardDueDates}
           newCardAssigneeIds={state.newCardAssigneeIds}
@@ -286,6 +290,9 @@ export function BoardDetailPageView({ state, refs, actions }: BoardDetailPageVie
           expandedCardCommentGroups={state.expandedCardCommentGroups}
           onToggleCardCommentGroup={actions.onToggleCardCommentGroup}
           onDownloadAllAttachments={actions.onDownloadAllAttachments}
+          target={state.target}
+          onMove={actions.onMove}
+          onDragCancel={actions.onDragCancel}
           activeCardId={state.activeCardId}
           activeCard={state.activeCard}
           activeList={state.activeList}
@@ -336,8 +343,8 @@ export function BoardDetailPageView({ state, refs, actions }: BoardDetailPageVie
           boardCreatorId={state.boardCreatorId}
         />
       </div>
-      <BoardActivityPanel boardId={state.board.id} />
-      <CardDetailModal
+
+      <CardDetailModal key={state.selectedCardWithList?.card.id ?? "closed"}
         open={Boolean(state.selectedCardWithList && state.cardDraft)}
         selectedCardWithList={state.selectedCardWithList}
         cardDraft={state.cardDraft}
@@ -347,7 +354,7 @@ export function BoardDetailPageView({ state, refs, actions }: BoardDetailPageVie
         cardSaveStatus={state.cardSaveStatus}
         onCardDraftChange={actions.onCardDraftChange}
         boardLabels={state.boardLabels}
-        boardMembers={state.boardMembers.map((m) => m.user as any)}
+        boardMembers={state.boardMembers.map((m) => m.user as BoardMember)}
         onToggleCardLabel={actions.onToggleCardLabel}
         onToggleAssignee={actions.onToggleAssignee}
         attachmentInputRef={refs.attachmentInputRef}
@@ -441,17 +448,3 @@ export function BoardDetailPageView({ state, refs, actions }: BoardDetailPageVie
     </>
   );
 }
-
-
-
-
-
-
-
-
-
-
-
-
-
-

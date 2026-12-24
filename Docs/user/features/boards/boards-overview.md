@@ -198,15 +198,9 @@ When in doubt:
 
 ## Moving cards between lists
 
-One of the most common board actions is dragging a card from one list to another.
+Drag the reorder handle to a destination and release. Use Escape to cancel a pointer drag. On a phone, scroll from the card body to avoid grabbing the handle.
 
-Moving a card usually means:
-
-- the task has changed stage
-- the owner or team wants to re-prioritize it
-- the work was placed in the wrong column initially
-
-Moving is not the same as editing the card contents. The card remains the same card unless you open it and change its fields.
+You can also open the card’s **Move** menu and choose a destination list. **Move up** and **Move down** reorder cards where there is an adjacent card. With a keyboard, focus the menu button, press Enter, choose with the arrow keys and press Enter again.
 
 ## When a board feels too crowded
 

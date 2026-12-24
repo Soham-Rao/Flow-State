@@ -1,7 +1,8 @@
+import { MoveCard } from "./board-moves";
 import { useDroppable } from "@dnd-kit/core";
 import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { CalendarClock, Check, Download, GripVertical, ListChecks } from "lucide-react";
+import { CalendarClock, Paperclip, Check, Download, GripVertical, ListChecks } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type React from "react";
 import { UserHoverCard } from "@/components/users/user-hover-card";
@@ -9,7 +10,7 @@ import { markCommentMentionsSeen } from "@/lib/mentions-api";
 import { useAuthStore } from "@/stores/auth-store";
 import { useMentionStore } from "@/stores/mentions-store";
 import type { BoardCard, BoardComment, BoardMember, Checklist, ChecklistItem } from "@/types/board";
-import { boardGlassFrame, boardGlassSubtle } from "@/pages/boards/board-glass.styles";
+import { boardGlassSubtle } from "@/pages/boards/board-glass.styles";
 import {
   coverColorSurfaceClasses,
   formatDueDateLabel,
@@ -17,7 +18,6 @@ import {
   getCommentSnippet,
   getInitials,
   getMemberDisplayName,
-  getPriorityBadgeClass,
   getPriorityLabel,
   getTimeLeftLabel,
   labelColorStyles,
@@ -337,20 +337,21 @@ export function CardSummary({
   };
   return (
     <div className="space-y-2">
-      <p className="line-clamp-2 text-sm font-semibold text-foreground">{card.title}</p>
+      <p className="task-title">{card.title}</p>
       <div className="space-y-2">
         <div className="space-y-1">
-          <p className="text-[10px] uppercase tracking-wide text-muted-foreground">Highlights</p>
+
           <div className="flex flex-wrap items-center gap-2">
-            <span className={`rounded-full border px-2 py-0.5 text-[11px] font-medium ${getPriorityBadgeClass(card.priority)}`}>
+            <span className={`task-priority ${card.priority}`}>
               {getPriorityLabel(card.priority)}
             </span>
             {dueLabel && (
-              <span className="inline-flex items-center gap-1 rounded-full border border-border/80 bg-secondary/70 px-2 py-0.5 text-[11px] text-muted-foreground">
+              <span className={`inline-flex items-center gap-1 text-xs ${card.dueDate && !card.doneEnteredAt && Date.parse(card.dueDate) < nowMs ? "text-fs-danger" : "text-fs-muted"}`}>
                 <CalendarClock className="h-3 w-3" />
                 {dueLabel}
               </span>
             )}
+            {card.attachments.length > 0 && <span className="inline-flex items-center gap-1 text-xs text-fs-muted"><Paperclip size={13}/>{card.attachments.length}</span>}
             {card.doneEnteredAt && retentionMinutes > 0 && getTimeLeftLabel(card.doneEnteredAt, nowMs, retentionMinutes) && (
               <span className="rounded-full border badge-rose px-2 py-0.5 text-[11px]">
                 {getTimeLeftLabel(card.doneEnteredAt, nowMs, retentionMinutes)}
@@ -374,7 +375,7 @@ export function CardSummary({
         </div>
         {card.labels.length > 0 && (
           <div className="space-y-1">
-            <p className="text-[10px] uppercase tracking-wide text-muted-foreground">Tags</p>
+            <p className="sr-only">Tags</p>
             <div className="flex flex-wrap gap-1">
               {card.labels.map((label) => (
                 <span
@@ -390,7 +391,7 @@ export function CardSummary({
         )}
         {cardComments.length > 0 && (
           <div className="space-y-1">
-            <p className="text-[10px] uppercase tracking-wide text-muted-foreground">Notes</p>
+            <p className="sr-only">Notes</p>
             <div className="flex flex-wrap gap-1">
               {visibleComments.map((comment) => (
                 <CommentNote
@@ -425,7 +426,7 @@ export function CardSummary({
         )}
         {checklists.length > 0 && (
           <div className="space-y-2">
-            <p className="text-[10px] uppercase tracking-wide text-muted-foreground">Checklists</p>
+            <p className="sr-only">Checklists</p>
             {checklists.map((checklist: Checklist) => {
               const progress = getChecklistProgress(checklist);
               return (
@@ -464,7 +465,7 @@ export function CardSummary({
                             {canToggleItems ? (
                               <input
                                 type="checkbox"
-                                className="mt-0.5 h-3.5 w-3.5 rounded border-muted-foreground/40 text-emerald-500"
+                                className="entry-consent fs-focus h-5 w-5 shrink-0"
                                 checked={item.isDone}
                                 onChange={(event) => {
                                   event.stopPropagation();
@@ -505,6 +506,7 @@ export function CardSummary({
 }
 
 export function SortableCard({
+  highlighted,
   card,
   onEdit,
   nowMs,
@@ -519,6 +521,7 @@ export function SortableCard({
   onToggleCardCommentGroup,
   onDownloadAllAttachments,
 }: {
+  highlighted?: boolean;
   card: BoardCard;
   onEdit: (card: BoardCard) => void;
   nowMs: number;
@@ -544,20 +547,20 @@ export function SortableCard({
     transition,
   };
   return (
-    <div ref={setNodeRef} style={style} data-card-id={card.id} id={`card-${card.id}`} className="odd:[&>div]:after:bg-white/6 even:[&>div]:after:bg-white/12 dark:odd:[&>div]:after:bg-white/8 dark:even:[&>div]:after:bg-white/14">
+    <div ref={setNodeRef} style={style} data-drop={highlighted || undefined} data-card-id={card.id} id={`card-${card.id}`} className="odd:[&>div]:after:bg-white/6 even:[&>div]:after:bg-white/12 dark:odd:[&>div]:after:bg-white/8 dark:even:[&>div]:after:bg-white/14">
       <div
-        className={`group relative flex items-start gap-2 rounded-md ${boardGlassFrame} border-2 border-white/30 dark:border-white/15 ${coverColorSurfaceClasses[card.coverColor ?? "none"]} bg-white/10 dark:bg-black/25 px-3 py-2 transition-all duration-150 after:content-[''] after:absolute after:inset-0 after:rounded-md after:pointer-events-none after:mix-blend-soft-light ${
-          isDragging ? "opacity-30 ring-2 ring-primary/25 shadow-md" : "hover:shadow-sm"
-        }`}
+        data-fs-surface="reading"
+        className={`lane-task ${isDragging ? "opacity-40" : ""}`}
       >
+        {card.coverColor && card.coverColor !== "none" && <span aria-hidden="true" className={`task-cover ${coverColorSurfaceClasses[card.coverColor]}`}/>}
         <div
           className="flex-1 min-w-0 cursor-pointer text-left"
           role="button"
           tabIndex={0}
           aria-label={`Open card ${card.title}`}
-          onClick={() => onEdit(card)}
+          onClick={e => { if (!(e.target as Element).closest("button, input, a, summary, [role=tooltip], span[tabindex]")) onEdit(card); }}
           onKeyDown={(e) => {
-            if (e.key === "Enter" || e.key === " ") {
+            if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
               e.preventDefault();
               onEdit(card);
             }
@@ -577,7 +580,8 @@ export function SortableCard({
             onToggleCardCommentGroup={onToggleCardCommentGroup}
           />
         </div>
-        <div className="mt-0.5 flex shrink-0 flex-col items-center gap-1">
+        <div className="task-actions">
+          <MoveCard card={card}/>
           {card.attachments.length > 0 && onDownloadAllAttachments && (
             <button
               type="button"
@@ -657,15 +661,3 @@ export function ListDropZone({ listId, isCardDrag }: { listId: string; isCardDra
     </div>
   );
 }
-
-
-
-
-
-
-
-
-
-
-
-

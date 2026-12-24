@@ -1,5 +1,5 @@
 import { apiRequest } from "@/lib/api-client";
-import { getSessionToken } from "@/lib/session";
+import { getActiveWorkspaceId, getSessionToken } from "@/lib/session";
 import type {
   ArchivedListEntry,
   BoardAttachment,
@@ -324,12 +324,13 @@ export function deleteChecklistItem(itemId: string): Promise<{ message: string }
 
 export async function createAttachments(cardId: string, files: File[]): Promise<BoardAttachment[]> {
   const token = getSessionToken();
+  const workspaceId = getActiveWorkspaceId();
   const formData = new FormData();
   files.forEach((file) => formData.append("files", file));
 
   const response = await fetch(`${API_BASE_URL}/boards/cards/${cardId}/attachments`, {
     method: "POST",
-    headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+    headers: token ? { Authorization: `Bearer ${token}`, ...(workspaceId && { "X-Workspace-Id": workspaceId }) } : undefined,
     body: formData
   });
 
@@ -353,9 +354,10 @@ export async function deleteAttachment(attachmentId: string): Promise<{ message:
 
 export async function downloadAttachment(attachmentId: string, filename: string): Promise<void> {
   const token = getSessionToken();
+  const workspaceId = getActiveWorkspaceId();
   const response = await fetch(`${API_BASE_URL}/boards/attachments/${attachmentId}/download`, {
     method: "GET",
-    headers: token ? { Authorization: `Bearer ${token}` } : undefined
+    headers: token ? { Authorization: `Bearer ${token}`, ...(workspaceId && { "X-Workspace-Id": workspaceId }) } : undefined
   });
 
   if (!response.ok) {
@@ -480,7 +482,7 @@ export interface BoardMemberSummary {
 }
 
 export function getWorkspaceUsers(): Promise<Array<{ id: string; name: string; displayName: string | null; username: string; email: string }>> {
-  return apiRequest<any>("/boards/users", {
+  return apiRequest("/boards/users", {
     method: "GET",
     auth: true
   });
@@ -493,8 +495,8 @@ export function getBoardMembersWithOverrides(boardId: string): Promise<BoardMemb
   });
 }
 
-export function addBoardMembers(boardId: string, userIds: string[]): Promise<any> {
-  return apiRequest<any>(`/boards/${boardId}/members`, {
+export function addBoardMembers(boardId: string, userIds: string[]): Promise<void> {
+  return apiRequest<void>(`/boards/${boardId}/members`, {
     method: "POST",
     auth: true,
     body: JSON.stringify({ userIds })
@@ -505,16 +507,16 @@ export function updateBoardMemberOverrides(
   boardId: string,
   memberId: string,
   overrides: Array<{ permission: string; access: "allow" | "deny" | "none" }>
-): Promise<any> {
-  return apiRequest<any>(`/boards/${boardId}/members/${memberId}/overrides`, {
+): Promise<void> {
+  return apiRequest<void>(`/boards/${boardId}/members/${memberId}/overrides`, {
     method: "PATCH",
     auth: true,
     body: JSON.stringify({ overrides })
   });
 }
 
-export function removeBoardMember(boardId: string, memberId: string): Promise<any> {
-  return apiRequest<any>(`/boards/${boardId}/members/${memberId}`, {
+export function removeBoardMember(boardId: string, memberId: string): Promise<void> {
+  return apiRequest<void>(`/boards/${boardId}/members/${memberId}`, {
     method: "DELETE",
     auth: true
   });

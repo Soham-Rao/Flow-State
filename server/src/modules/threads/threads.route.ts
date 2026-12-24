@@ -1,5 +1,6 @@
-﻿import { Router } from "express";
-import multer from "multer";
+import { Router } from "express";
+import { postMedia, uploadFiles, uploadVoice } from "../../middleware/workspace-upload.js";
+import { parseThreadPost } from "./threads.upload.js";
 
 import { requireAuth } from "../../middleware/require-auth.js";
 import { requireWorkspace } from "../../middleware/require-workspace.js";
@@ -55,7 +56,6 @@ import {
 
 export const threadsRouter = Router();
 
-const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 15 * 1024 * 1024 } });
 
 threadsRouter.use(requireAuth, requireWorkspace);
 
@@ -186,10 +186,11 @@ threadsRouter.get("/conversations/:conversationId/messages", async (req, res, ne
   }
 });
 
-threadsRouter.post("/conversations/:conversationId/messages", async (req, res, next) => {
+threadsRouter.post("/conversations/:conversationId/messages", postMedia, async (req, res, next) => {
   try {
-    const body = createThreadMessageSchema.parse(req.body ?? {});
-    const data = await createThreadMessage(req.auth!.userId, req.params.conversationId, body);
+    const { input, upload: media } = parseThreadPost(req);
+    const body = createThreadMessageSchema.parse(input);
+    const data = await createThreadMessage(req.auth!.userId, req.params.conversationId, body, media);
     res.status(201).json({ success: true, data });
   } catch (error) {
     next(error);
@@ -226,10 +227,11 @@ threadsRouter.get("/messages/:messageId/replies", async (req, res, next) => {
   }
 });
 
-threadsRouter.post("/messages/:messageId/replies", async (req, res, next) => {
+threadsRouter.post("/messages/:messageId/replies", postMedia, async (req, res, next) => {
   try {
-    const body = createThreadReplySchema.parse(req.body ?? {});
-    const data = await createThreadReply(req.auth!.userId, req.params.messageId, body);
+    const { input, upload: media } = parseThreadPost(req);
+    const body = createThreadReplySchema.parse(input);
+    const data = await createThreadReply(req.auth!.userId, req.params.messageId, body, media);
     res.status(201).json({ success: true, data });
   } catch (error) {
     next(error);
@@ -256,7 +258,7 @@ threadsRouter.delete("/replies/:replyId", async (req, res, next) => {
   }
 });
 
-threadsRouter.post("/messages/:messageId/attachments", upload.array("files", 10), async (req, res, next) => {
+threadsRouter.post("/messages/:messageId/attachments", uploadFiles, async (req, res, next) => {
   try {
     const files = (req.files ?? []) as Express.Multer.File[];
     const data = await createThreadAttachments(req.auth!.userId, req.params.messageId, files);
@@ -266,7 +268,7 @@ threadsRouter.post("/messages/:messageId/attachments", upload.array("files", 10)
   }
 });
 
-threadsRouter.post("/messages/:messageId/voice-note", upload.single("voice"), async (req, res, next) => {
+threadsRouter.post("/messages/:messageId/voice-note", uploadVoice, async (req, res, next) => {
   try {
     const file = req.file as Express.Multer.File | undefined;
     const durationSec = Number(req.body?.durationSec ?? 0);
@@ -277,7 +279,7 @@ threadsRouter.post("/messages/:messageId/voice-note", upload.single("voice"), as
   }
 });
 
-threadsRouter.post("/replies/:replyId/attachments", upload.array("files", 10), async (req, res, next) => {
+threadsRouter.post("/replies/:replyId/attachments", uploadFiles, async (req, res, next) => {
   try {
     const files = (req.files ?? []) as Express.Multer.File[];
     const data = await createThreadReplyAttachments(req.auth!.userId, req.params.replyId, files);
@@ -287,7 +289,7 @@ threadsRouter.post("/replies/:replyId/attachments", upload.array("files", 10), a
   }
 });
 
-threadsRouter.post("/replies/:replyId/voice-note", upload.single("voice"), async (req, res, next) => {
+threadsRouter.post("/replies/:replyId/voice-note", uploadVoice, async (req, res, next) => {
   try {
     const file = req.file as Express.Multer.File | undefined;
     const durationSec = Number(req.body?.durationSec ?? 0);

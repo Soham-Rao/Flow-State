@@ -51,13 +51,13 @@ export function RoleAssignmentEditor({
             <p className="text-xs text-muted-foreground">{memberHandle}</p>
           </div>
         </div>
-        <Button
+        <Button material
           type="button"
           size="sm"
           onClick={() => {
             void onSaveUserRoles(member.id);
           }}
-          disabled={savingUsers.has(member.id)}
+          disabled={savingUsers.has(member.id) || (assignedRoleIds.length === member.roleIds.length && assignedRoleIds.every(id => member.roleIds.includes(id)))}
         >
           {savingUsers.has(member.id) ? "Saving..." : "Save roles"}
         </Button>
@@ -73,7 +73,7 @@ export function RoleAssignmentEditor({
             <span
               key={role.id}
               className="inline-flex items-center gap-2 rounded-full border px-3 py-1 text-xs font-semibold"
-              style={{ borderColor: role.color, color: role.color }}
+              style={{ borderColor: role.color }}
             >
               <span className="h-2 w-2 rounded-full" style={{ backgroundColor: role.color }} />
               {role.name}
@@ -90,7 +90,7 @@ export function RoleAssignmentEditor({
             <button
               key={role.id}
               type="button"
-              disabled={isRequired}
+              aria-pressed={isAssigned} disabled={isRequired || savingUsers.has(member.id)}
               onClick={() => {
                 const next = isAssigned
                   ? assignedRoleIds.filter((id) => id !== role.id)
@@ -123,4 +123,3 @@ export function RoleAssignmentEditor({
     </div>
   );
 }
-

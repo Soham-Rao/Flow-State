@@ -3,7 +3,8 @@ import { useEffect, useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { glassCardClass, glassInputClass, glassSubtleClass } from "@/pages/glassmorphism.styles";
+import { DateControl } from "@/components/ui/date-control";
+import { templateInputClass as glassInputClass } from "@/components/ui/templates";
 import { useAuthStore } from "@/stores/auth-store";
 
 interface ProfileFormState {
@@ -25,38 +26,8 @@ const emptyForm: ProfileFormState = {
 };
 
 
-function clampYearInDateInput(value: string): string {
-  if (!value) {
-    return value;
-  }
-
-  const [datePart, timePart] = value.split("T");
-  const segments = datePart.split("-");
-  if (segments.length < 3) {
-    return value;
-  }
-
-  const [year, month, day] = segments;
-  if (year.length <= 4) {
-    return value;
-  }
-
-  const trimmedYear = year.slice(0, 4);
-  const rebuiltDate = `${trimmedYear}-${month}-${day}`;
-  return timePart ? `${rebuiltDate}T${timePart}` : rebuiltDate;
-}
-
-function formatDateInput(value: string | null | undefined): string {
-  if (!value) {
-    return "";
-  }
-
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) {
-    return "";
-  }
-
-  return date.toISOString().slice(0, 10);
+function formatDateInput(value?: string | null): string {
+  return value?.match(/^\d{4}-\d{2}-\d{2}/)?.[0] ?? "";
 }
 
 export function ProfileSettingsPage(): JSX.Element {
@@ -66,7 +37,8 @@ export function ProfileSettingsPage(): JSX.Element {
   const [form, setForm] = useState<ProfileFormState>(emptyForm);
   const [status, setStatus] = useState<"idle" | "saving" | "saved" | "error">("idle");
   const [error, setError] = useState<string | null>(null);
-
+  const [incomplete, setIncomplete] = useState(false);
+  const [revision, resetDate] = useState(0);
   const baseline = useMemo<ProfileFormState>(() => ({
     name: user?.name ?? "",
     username: user?.username ?? "",
@@ -74,10 +46,12 @@ export function ProfileSettingsPage(): JSX.Element {
     bio: user?.bio ?? "",
     age: user?.age === null || user?.age === undefined ? "" : String(user.age),
     dateOfBirth: formatDateInput(user?.dateOfBirth ?? null)
-  }), [user]);
+  }), [user?.id, user?.name, user?.username, user?.displayName, user?.bio, user?.age, user?.dateOfBirth]);
 
   useEffect(() => {
     setForm(baseline);
+    setIncomplete(false);
+    resetDate(n => n + 1);
   }, [baseline]);
 
   const isSaving = status === "saving";
@@ -89,7 +63,7 @@ export function ProfileSettingsPage(): JSX.Element {
   };
 
   const hasUnsavedChanges = useMemo(() => {
-    return (
+    return incomplete || (
       normalizeText(form.name) !== normalizeText(baseline.name) ||
       normalizeText(form.username) !== normalizeText(baseline.username) ||
       normalizeText(form.displayName) !== normalizeText(baseline.displayName) ||
@@ -97,7 +71,7 @@ export function ProfileSettingsPage(): JSX.Element {
       normalizeAge(form.age) !== normalizeAge(baseline.age) ||
       form.dateOfBirth !== baseline.dateOfBirth
     );
-  }, [form, baseline]);
+  }, [form, baseline, incomplete]);
 
 
   const helperText = useMemo(() => {
@@ -107,8 +81,8 @@ export function ProfileSettingsPage(): JSX.Element {
     if (status === "error") {
       return error ?? "Unable to update profile.";
     }
-    return "Keep your details up to date for teammates.";
-  }, [status, error]);
+    return "Account · " + (user?.email ?? user?.name ?? "Your profile");
+  }, [status, error, hasUnsavedChanges, user]);
 
   const usernameError = status === "error" && (error ?? "").toLowerCase().includes("username") ? error : null;
 
@@ -123,6 +97,12 @@ export function ProfileSettingsPage(): JSX.Element {
 
   const onSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
+    if (isSaving || !hasUnsavedChanges || incomplete) return;
+    if (!form.name.trim() || (form.age && !/^(?:\d{1,2}|1[0-2]\d|130)$/.test(form.age))) {
+      setError(!form.name.trim() ? "Enter your full name." : "Enter an age between 0 and 130.");
+      setStatus("error");
+      return;
+    }
     setStatus("saving");
     setError(null);
 
@@ -147,97 +127,96 @@ export function ProfileSettingsPage(): JSX.Element {
   };
 
   return (
-    <div className="space-y-6">
-      <header className={`flex flex-wrap items-start justify-between gap-3 rounded-xl p-4 ${glassSubtleClass}`}>
+    <div data-fs-surface="canvas" className="settings-page profile-settings">
+      <header data-fs-surface="glass" className="settings-heading">
         <div>
           <h2 className="text-2xl font-semibold">Profile settings</h2>
-          <p className="text-sm text-muted-foreground">{helperText}</p>
+          <p role="status" className="text-sm text-fs-muted">{status === "error" ? user?.email : helperText}</p>
         </div>
         {hasUnsavedChanges && (
-          <span className="rounded-full bg-amber-100 px-3 py-1 text-xs font-semibold uppercase tracking-wide text-amber-700">
+          <span className="rounded-full bg-fs-warning/10 px-3 py-1 text-xs font-medium text-fs-warning">
             Unsaved changes
           </span>
         )}
       </header>
 
-      <form className="space-y-6" onSubmit={onSubmit}>
-        <div className="grid gap-4 lg:grid-cols-2">
-          <Card className={glassCardClass}>
+      <form noValidate onSubmit={onSubmit}>
+        <fieldset disabled={isSaving} className="settings-grid">
+          <Card className="settings-panel" data-fs-surface="reading">
             <CardHeader>
               <CardTitle>Basic details</CardTitle>
               <CardDescription>These appear across the workspace.</CardDescription>
             </CardHeader>
             <CardContent className="grid gap-4">
               <div className="space-y-2">
-                <label className="text-sm font-medium">Full name</label>
-                <Input className={glassInputClass} value={form.name} onChange={onChange("name")} placeholder="Your name" required />
-                <p className="text-xs text-muted-foreground">Stored as your real name (not shown in the UI yet).</p>
+                <label htmlFor="profile-name" className="text-sm font-medium">Full name</label>
+                <Input className={glassInputClass} id="profile-name" value={form.name} onChange={onChange("name")} placeholder="Your name" aria-required />
+                <p className="text-xs text-muted-foreground">Your account name.</p>
               </div>
               <div className="space-y-2">
-                <label className="text-sm font-medium">Username</label>
-                <Input className={glassInputClass} value={form.username} onChange={onChange("username")} placeholder="Username" />
-                <p className={`text-xs ${usernameError ? "text-red-600" : "text-muted-foreground"}`}>{usernameError ?? "Unique handle for the workspace. Mentions use @username."}</p>
+                <label htmlFor="profile-username" className="text-sm font-medium">Username</label>
+                <Input className={glassInputClass} id="profile-username" value={form.username} onChange={onChange("username")} placeholder="Username" />
+                <p className={`text-xs ${usernameError ? "text-red-600" : "text-muted-foreground"}`}>{usernameError ?? "Teammates can mention you with @username."}</p>
               </div>
               <div className="space-y-2">
-                <label className="text-sm font-medium">Display name</label>
-                <Input className={glassInputClass} value={form.displayName} onChange={onChange("displayName")} placeholder="Display name" />
-                <p className="text-xs text-muted-foreground">Shown everywhere as your visible name. Can be shared with others.</p>
+                <label htmlFor="profile-displayName" className="text-sm font-medium">Display name</label>
+                <Input className={glassInputClass} id="profile-displayName" value={form.displayName} onChange={onChange("displayName")} placeholder="Display name" />
+                <p className="text-xs text-muted-foreground">The name teammates see.</p>
               </div>
             </CardContent>
           </Card>
 
-          <Card className={glassCardClass}>
+          <Card className="settings-panel" data-fs-surface="reading">
             <CardHeader>
               <CardTitle>About you</CardTitle>
               <CardDescription>Short bio and personal details.</CardDescription>
             </CardHeader>
             <CardContent className="grid gap-4">
               <div className="space-y-2">
-                <label className="text-sm font-medium">Bio</label>
+                <label htmlFor="profile-bio" className="text-sm font-medium">Bio</label>
                 <textarea
                   className={`min-h-[120px] w-full rounded-md px-3 py-2 text-sm ${glassInputClass}`}
-                  value={form.bio}
+                  id="profile-bio" value={form.bio}
                   onChange={onChange("bio")}
                   placeholder="A quick summary about you"
                 />
               </div>
-              <div className="grid gap-4 sm:grid-cols-2">
+            <div className="grid gap-4 sm:grid-cols-[6rem_minmax(0,1fr)]">
                 <div className="space-y-2">
-                  <label className="text-sm font-medium">Age</label>
+                  <label htmlFor="profile-age" className="text-sm font-medium">Age</label>
                   <Input
                     className={glassInputClass}
                     type="number"
                     min={0}
                     max={130}
-                    value={form.age}
+                    id="profile-age" value={form.age}
                     onChange={onChange("age")}
                     placeholder="Age"
                   />
                 </div>
                 <div className="space-y-2">
-                  <label className="text-sm font-medium">Date of birth</label>
-                  <Input
-                    className={glassInputClass}
-                    type="date"
-                    value={form.dateOfBirth}
-                    onChange={(event) => {
-                      const nextValue = clampYearInDateInput(event.target.value);
-                      setForm((prev) => ({ ...prev, dateOfBirth: nextValue }));
-                      setStatus("idle");
-                      setError(null);
-                    }}
-                  />
+                <DateControl key={revision} label="Date of birth" value={form.dateOfBirth}
+                  onIncompleteChange={setIncomplete}
+                  onChange={dateOfBirth => {
+                    setForm(prev => ({ ...prev, dateOfBirth }));
+                    setStatus("idle");
+                    setError(null);
+                  }} />
                 </div>
               </div>
             </CardContent>
           </Card>
-        </div>
-
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <p className="text-sm text-muted-foreground">
-            Changes are visible immediately after saving.
-          </p>
-          <Button type="submit" disabled={isSaving || !hasUnsavedChanges}>
+        </fieldset>
+        <div className="settings-actions">
+          <span role={status === "error" ? "alert" : undefined} className="mr-auto text-sm text-fs-muted">{status === "error" ? error : "Changes apply to your account after saving."}</span>
+          {hasUnsavedChanges && <Button material variant="ghost" type="button" disabled={isSaving} onClick={() => {
+            setForm(baseline);
+            setIncomplete(false);
+            resetDate(n => n + 1);
+            setStatus("idle");
+            setError(null);
+          }}>Discard changes</Button>}
+          <Button material type="submit" disabled={isSaving || incomplete || !hasUnsavedChanges}>
             {isSaving ? "Saving..." : hasUnsavedChanges ? "Save profile" : "Up to date"}
           </Button>
         </div>
@@ -245,8 +224,3 @@ export function ProfileSettingsPage(): JSX.Element {
     </div>
   );
 }
-
-
-
-
-

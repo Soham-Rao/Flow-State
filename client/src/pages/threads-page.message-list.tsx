@@ -1,15 +1,18 @@
-import { ArrowRight, Check, ChevronsLeft, CornerUpLeft, Paperclip, Pencil, Trash2 } from "lucide-react";
+import { AudioPlayer } from "@/components/ui/audio-player";
+import { memo, useCallback, useLayoutEffect, useRef } from "react";
+import { ActionMenu } from "@/components/ui/choice-controls";
+import { ThreadReactions } from "./thread-reactions";
+import { Ellipsis, Check, MessageSquareText, CornerUpLeft, Paperclip } from "lucide-react";
 import type { Dispatch, RefObject, SetStateAction } from "react";
 
 import { Button } from "@/components/ui/button";
 import { UserHoverCard } from "@/components/users/user-hover-card";
 import type { ThreadMessageSummary, ThreadReactionDetail } from "@/types/threads";
 import type { ThreadBadgeMode } from "@/stores/thread-settings-store";
-import { THREAD_REACTION_CHOICES } from "./threads-page.constants";
+
 import { ThreadExpandableText } from "./threads-page.long-text";
 import {
   formatDateHeading,
-  formatDuration,
   formatTime,
   getAttachmentKind,
   getInitial
@@ -18,6 +21,7 @@ import {
 type DeleteConfirmState = { message: ThreadMessageSummary; scope: "me" | "all" } | null;
 
 type ThreadMessageListProps = {
+  canWrite: boolean;
   messages: ThreadMessageSummary[];
   loadingMessages: boolean;
   loadingOlder: boolean;
@@ -29,10 +33,6 @@ type ThreadMessageListProps = {
   onToggleSelection: (messageId: string) => void;
   replySeenCounts: Record<string, number>;
   onScroll: () => void;
-  hoveredMessageId: string | null;
-  setHoveredMessageId: Dispatch<SetStateAction<string | null>>;
-  reactionPickerMessageId: string | null;
-  setReactionPickerMessageId: Dispatch<SetStateAction<string | null>>;
   reactionDetailsOpenId: string | null;
   reactionDetailsByMessageId: Record<string, ThreadReactionDetail[]>;
   reactionDetailsLoadingId: string | null;
@@ -42,8 +42,6 @@ type ThreadMessageListProps = {
   editingDraft: string;
   setEditingDraft: Dispatch<SetStateAction<string>>;
   editingError: string | null;
-  deleteMenuMessageId: string | null;
-  setDeleteMenuMessageId: Dispatch<SetStateAction<string | null>>;
   setDeleteConfirm: Dispatch<SetStateAction<DeleteConfirmState>>;
   voiceUrls: Record<string, string>;
   attachmentPreviewUrls: Record<string, string>;
@@ -60,7 +58,31 @@ type ThreadMessageListProps = {
   onDownloadAttachment: (attachmentId: string, name: string) => void;
 };
 
-export function ThreadMessageList({
+// The controller recreates handlers when a draft changes. Keep each event bound
+// to the latest committed controller without invalidating every message row.
+function useFeedHandler<Args extends unknown[], Result>(handler: (...args: Args) => Result) {
+  const current = useRef(handler);
+  useLayoutEffect(() => { current.current = handler; }, [handler]);
+  return useCallback((...args: Args) => current.current(...args), []);
+}
+
+export function ThreadMessageList(props: ThreadMessageListProps) {
+  return <MessageFeed {...props}
+    onScroll={useFeedHandler(props.onScroll)}
+    onToggleSelection={useFeedHandler(props.onToggleSelection)}
+    onOpenInlineReply={useFeedHandler(props.onOpenInlineReply)}
+    onOpenReplyThread={useFeedHandler(props.onOpenReplyThread)}
+    onOpenForwardPicker={useFeedHandler(props.onOpenForwardPicker)}
+    onStartEditingMessage={useFeedHandler(props.onStartEditingMessage)}
+    onCancelEditingMessage={useFeedHandler(props.onCancelEditingMessage)}
+    onSaveEdit={useFeedHandler(props.onSaveEdit)}
+    onToggleMessageReaction={useFeedHandler(props.onToggleMessageReaction)}
+    onToggleReactionDetails={useFeedHandler(props.onToggleReactionDetails)}
+  />;
+}
+
+const MessageFeed = memo(function MessageFeed({
+  canWrite,
   messages,
   loadingMessages,
   loadingOlder,
@@ -72,10 +94,6 @@ export function ThreadMessageList({
   onToggleSelection,
   replySeenCounts,
   onScroll,
-  hoveredMessageId,
-  setHoveredMessageId,
-  reactionPickerMessageId,
-  setReactionPickerMessageId,
   reactionDetailsOpenId,
   reactionDetailsByMessageId,
   reactionDetailsLoadingId,
@@ -85,8 +103,6 @@ export function ThreadMessageList({
   editingDraft,
   setEditingDraft,
   editingError,
-  deleteMenuMessageId,
-  setDeleteMenuMessageId,
   setDeleteConfirm,
   voiceUrls,
   attachmentPreviewUrls,
@@ -104,7 +120,7 @@ export function ThreadMessageList({
 }: ThreadMessageListProps): JSX.Element {
   return (
     <div
-      className="min-h-0 flex-1 space-y-3 overflow-y-auto pr-2"
+      className="thread-feed min-h-0 flex-1 overflow-y-auto pr-2"
       ref={messageListRef}
       onScroll={onScroll}
     >
@@ -112,7 +128,7 @@ export function ThreadMessageList({
         <div className="text-xs text-muted-foreground">Loading messages...</div>
       )}
       {loadingOlder && (
-        <div className="text-xs text-muted-foreground">Loading older messages...</div>
+        <div role="status" className="absolute inset-x-0 top-0 text-center text-xs text-fs-muted">Loading older messages...</div>
       )}
       {!loadingMessages && messages.length === 0 && (
         <div className="text-xs text-muted-foreground">No messages yet. Say hello!</div>
@@ -136,7 +152,6 @@ export function ThreadMessageList({
             </UserHoverCard>
           );
           const leadingAvatar = !isMine ? (showAvatar ? avatar : <div className="h-9 w-9" />) : null;
-          const isHovered = hoveredMessageId === message.id;
           const isDeleted = Boolean(message.deletedAt);
           const isSelected = selectedMessageIds.has(message.id);
           const canSelectMessage = !isDeleted;
@@ -144,14 +159,11 @@ export function ThreadMessageList({
           const isEdited = !isDeleted && new Date(message.updatedAt).getTime() > new Date(message.createdAt).getTime();
           const canEdit = isMine && !message.isForwarded && !isDeleted && Date.now() - new Date(message.createdAt).getTime() <= 15 * 60 * 1000;
           const canDeleteForAll = isMine && !isDeleted;
-          const deleteMenuOpen = !selectionMode && deleteMenuMessageId === message.id;
           const messageBodyText = isDeleted
             ? message.body && message.body.trim().length > 0
               ? message.body
               : "This message was deleted."
             : message.body;
-          const showActionRail = isHovered && !isDeleted && !selectionMode;
-          const showReactionPicker = showActionRail && reactionPickerMessageId === message.id;
           const hasReactions = message.reactions.length > 0;
           const hasUnreadReplyMentions = (message.unreadReplyMentions ?? 0) > 0;
           const seenReplyCount = replySeenCounts[message.id] ?? 0;
@@ -166,7 +178,7 @@ export function ThreadMessageList({
           const voicePlayer = voiceNote ? (
             <div className="mt-2 flex items-center gap-2 rounded-lg border border-border/60 bg-background/70 px-2 py-1">
               {voiceUrl ? (
-                <audio controls src={voiceUrl} className="h-8 w-40" />
+                <AudioPlayer key={voiceUrl} src={voiceUrl} duration={voiceNote.durationSec} />
               ) : (
                 <div className="text-[11px] text-muted-foreground">Loading voice message…</div>
               )}
@@ -175,7 +187,6 @@ export function ThreadMessageList({
                   Edited
                 </p>
               )}
-              <span className="text-[11px] text-muted-foreground">{formatDuration(voiceNote.durationSec)}</span>
             </div>
           ) : null;
           const attachments = message.attachments ?? [];
@@ -191,7 +202,7 @@ export function ThreadMessageList({
                         src={previewUrl}
                         alt={attachment.originalName}
                         className="h-48 w-64 max-w-full rounded-md object-cover block"
-                        onDoubleClick={() => onSetImagePreview({ url: previewUrl, name: attachment.originalName })}
+                        role="button" tabIndex={0} onKeyDown={e=>{if (e.key==="Enter" || e.key===" ") { e.preventDefault(); e.currentTarget.click(); }}} onClick={() => onSetImagePreview({ url: previewUrl, name: attachment.originalName })}
                       />
                     </div>
                   ) : (
@@ -216,7 +227,7 @@ export function ThreadMessageList({
                         } }
                         onDoubleClick={() => onSetVideoPreview({ url: previewUrl, name: attachment.originalName })}
                       />
-                      <p className="mt-1 text-[11px] text-muted-foreground">Click to play, double click to expand</p>
+                      <button type="button" className="fs-tool text-xs" onClick={()=>onSetVideoPreview({url:previewUrl,name:attachment.originalName})}>Expand video</button>
                     </div>
                   ) : (
                     <div key={attachment.id} className={`rounded-lg border border-border/60 bg-background/70 px-3 py-2 text-[11px] text-muted-foreground w-full max-w-full ${isMine ? "" : ""} ${isSelected ? "ring-2 ring-primary/40" : ""}`}>
@@ -227,7 +238,7 @@ export function ThreadMessageList({
                 if (kind === "audio") {
                   return previewUrl ? (
                     <div key={attachment.id} className="w-full rounded-lg border border-border/60 bg-background/70 px-2 py-1">
-                      <audio controls src={previewUrl} className="h-8 w-full" />
+                      <AudioPlayer key={previewUrl} src={previewUrl} />
                     </div>
                   ) : (
                     <div key={attachment.id} className="w-full rounded-lg border border-border/60 bg-background/70 px-3 py-2 text-[11px] text-muted-foreground">
@@ -286,13 +297,14 @@ export function ThreadMessageList({
           ) : null;
           const bubble = (
             <div
-              className={`min-w-0 flex-1 rounded-2xl border px-4 py-3 ${
+              data-mine={isMine} className={`thread-bubble min-w-0 flex-1 rounded-2xl border px-4 py-3 ${
                 isMine
                   ? "border-sky-400/40 bg-sky-500/15"
                   : "border-emerald-400/40 bg-emerald-500/15"
               } ${isSelected ? "ring-2 ring-primary/40" : ""}`}
             >
-              {replyBlock}
+              <div className="thread-byline"><strong>{isMine ? "You" : message.author.displayName || message.author.name}</strong><time dateTime={message.createdAt}>{formatTime(message.createdAt)}</time></div>
+                {replyBlock}
               {message.isForwarded && (
                 <p className="mb-1 text-[10px] font-semibold uppercase tracking-[0.2em] text-muted-foreground">
                   Forwarded
@@ -312,7 +324,7 @@ export function ThreadMessageList({
                     value={editingDraft}
                     onChange={(event) => setEditingDraft(event.target.value)}
                     onKeyDown={(event) => {
-                      if (event.key === "Enter" && !event.shiftKey) {
+                      if (event.key === "Enter" && !event.nativeEvent.isComposing && !event.shiftKey) {
                         event.preventDefault();
                         void onSaveEdit(message);
                       }
@@ -336,8 +348,8 @@ export function ThreadMessageList({
                 ) : null
               )}
               {attachmentList}
-              <div className="mt-2 flex items-center gap-2 text-[11px] text-muted-foreground">
-                <span className="mr-auto whitespace-nowrap">{formatTime(message.createdAt)}</span>
+              <div className="thread-meta flex items-center">
+                {!isDeleted && !isEditing && !selectionMode && <ThreadReactions onPick={emoji=>void onToggleMessageReaction(message.id,emoji)}/>}
                 {!isEditing && !selectionMode && (
                   <div className="flex shrink-0 items-center gap-2">
                     {!isDeleted && (
@@ -346,7 +358,7 @@ export function ThreadMessageList({
                           type="button"
                           className="rounded-full border border-border/60 px-2 py-0.5 text-xs text-muted-foreground hover:text-primary"
                           onClick={() => onOpenInlineReply(message)}
-                          aria-label="Reply inline"
+                          hidden={!canWrite} aria-label="Reply inline"
                         >
                           <CornerUpLeft className="h-4 w-4" />
                         </button>
@@ -356,76 +368,25 @@ export function ThreadMessageList({
                           onClick={() => onOpenReplyThread(message)}
                           aria-label="Open reply thread"
                         >
-                          <ChevronsLeft className="h-4 w-4" />
+                          <MessageSquareText className="h-4 w-4" />
                           {message.replyCount > 0 && (
                             <span className={`rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${showReplyMentionBadge ? "bg-rose-500/20 text-rose-600" : "bg-sky-500/20 text-sky-500"} ${isSelected ? "ring-2 ring-primary/40" : ""}`}>
                               +{message.replyCount}
                             </span>
                           )}
                         </button>
-                        <button
-                          type="button"
-                          className="rounded-full border border-border/60 px-2 py-0.5 text-xs text-muted-foreground hover:text-primary"
-                          onClick={() => onOpenForwardPicker(message)}
-                          aria-label="Forward message"
-                        >
-                          <ArrowRight className="h-4 w-4" />
-                        </button>
-                      </>
-                    )}
-                    {isMine && !message.isForwarded && !isDeleted && (
-                      <button
-                        type="button"
-                        className={`rounded-full border border-border/60 px-2 py-0.5 text-xs ${canEdit ? "text-muted-foreground hover:text-primary" : "cursor-not-allowed text-muted-foreground/50"} ${isSelected ? "ring-2 ring-primary/40" : ""}`}
-                        onClick={() => {
-                          if (canEdit) {
-                            onStartEditingMessage(message);
-                          }
-                        } }
-                        aria-label="Edit message"
-                        title={canEdit ? "Edit message" : "Editing is available for 15 minutes"}
-                        disabled={!canEdit}
-                      >
-                        <Pencil className="h-4 w-4" />
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      className="rounded-full border border-border/60 px-2 py-0.5 text-xs text-muted-foreground hover:text-primary"
-                      onClick={() => setDeleteMenuMessageId((current) => (current === message.id ? null : message.id))}
-                      aria-label="Delete message"
-                    >
-                      <Trash2 className="h-4 w-4" />
-                    </button>
-                  </div>
-                )}
-              </div>
-              {!isEditing && deleteMenuOpen && (
-                <div className="mt-2 flex flex-wrap gap-2 text-[11px] text-muted-foreground">
-                  <button
-                    type="button"
-                    className="rounded-full border border-amber-500/60 bg-amber-500/10 px-2 py-0.5 text-[11px] text-amber-700 hover:text-amber-600"
-                    onClick={() => {
-                      setDeleteConfirm({ message, scope: "me" });
-                      setDeleteMenuMessageId(null);
-                    } }
-                  >
-                    Delete for me
-                  </button>
-                  {canDeleteForAll && (
-                    <button
-                      type="button"
-                      className="rounded-full border border-rose-500/60 bg-rose-500/10 px-2 py-0.5 text-[11px] text-rose-600 hover:text-rose-500"
-                      onClick={() => {
-                        setDeleteConfirm({ message, scope: "all" });
-                        setDeleteMenuMessageId(null);
-                      } }
-                    >
-                      Delete for all
-                    </button>
+                      <ActionMenu trigger={<button type="button" aria-label="More message actions"><Ellipsis size={16}/></button>}
+                        actions={[
+                          {label:"Forward", onSelect:()=>onOpenForwardPicker(message)},
+                          ...(canWrite && isMine && !message.isForwarded ? [{label:canEdit ? "Edit" : "Edit expired (15 minutes)", disabled:!canEdit, onSelect:()=>onStartEditingMessage(message)}] : []),
+                          ...(canWrite ? [{label:"Delete for me",onSelect:()=>setDeleteConfirm({message,scope:"me"})}] : []),
+                          ...(canWrite && canDeleteForAll ? [{label:"Delete for all",onSelect:()=>setDeleteConfirm({message,scope:"all"})}] : [])
+                        ]}/>
+                    </>
                   )}
                 </div>
               )}
+            </div>
             </div>
           );
 
@@ -477,7 +438,7 @@ export function ThreadMessageList({
             );
           });
           const reactionDetailsPanel = reactionDetailsOpen ? (
-            <div className="mt-2 space-y-2 rounded-lg border border-border/60 bg-background/70 px-3 py-2 text-[11px] text-muted-foreground">
+            <div className="thread-reaction-details mt-2 space-y-2 rounded-lg border border-border/60 bg-background/70 px-3 py-2 text-[11px] text-muted-foreground">
               {reactionDetailsLoadingId === message.id && (
                 <p>Loading reactions...</p>
               )}
@@ -502,48 +463,13 @@ export function ThreadMessageList({
               )}
             </div>
           ) : null;
-          const actionRail = (
-            <div className={`relative flex h-6 w-6 items-center justify-center transition ${showActionRail ? "opacity-100" : "opacity-0 pointer-events-none"} ${isSelected ? "ring-2 ring-primary/40" : ""}`}>
-              <button
-                type="button"
-                className="rounded-full border border-border/60 px-2 py-0.5 text-[10px] text-muted-foreground hover:text-primary"
-                onClick={(event) => {
-                  event.stopPropagation();
-                  if (!showActionRail) return;
-                  setReactionPickerMessageId((current) => (current === message.id ? null : message.id));
-                } }
-              >
-                <span aria-hidden="true">🙂</span>
-              </button>
-              {showReactionPicker && (
-                <div className={`absolute top-full mt-1 flex items-center gap-1 rounded-lg border border-border/60 bg-background/90 p-1 shadow-sm ${isMine ? "right-0" : "left-0"} ${isSelected ? "ring-2 ring-primary/40" : ""}`}>
-                  {THREAD_REACTION_CHOICES.map((emoji) => (
-                    <button
-                      key={`${message.id}-${emoji}-pick`}
-                      type="button"
-                      className="rounded-full border border-border/60 px-2 py-0.5 text-[10px] text-muted-foreground hover:text-primary"
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        void onToggleMessageReaction(message.id, emoji);
-                        setReactionPickerMessageId(null);
-                      } }
-                    >
-                      {emoji}
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-          );
 
           const messageBody = (
-            <div className={`flex min-w-[260px] max-w-[75%] flex-col ${isMine ? "items-end self-end" : "items-start self-start"}`}>
+            <div className={`thread-stack flex min-w-0 flex-col ${isMine ? "items-end self-end" : "items-start self-start"}`}>
               <div className={`inline-flex items-center gap-2 ${isMine ? "flex-row-reverse" : ""}`}>
                 {selectionControl}
                 <div className="inline-flex items-center gap-2">
-                  {isMine && actionRail}
                   {bubble}
-                  {!isMine && actionRail}
                 </div>
               </div>
               {reactionStrip || reactionDetailsToggle || reactionDetailsPanel ? (
@@ -565,11 +491,7 @@ export function ThreadMessageList({
               )}
               <div
                 className={`flex ${isMine ? "justify-end" : "justify-start"}`}
-                onMouseEnter={() => setHoveredMessageId(message.id)}
-                onMouseLeave={() => {
-                  setHoveredMessageId((current) => (current === message.id ? null : current));
-                  setReactionPickerMessageId((current) => (current === message.id ? null : current));
-                } }
+
               >
                 <div className={`flex items-start gap-4 ${isMine ? "justify-end" : ""}`}>
                   {leadingAvatar}
@@ -581,31 +503,4 @@ export function ThreadMessageList({
         })}
     </div>
   );
-}
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+});

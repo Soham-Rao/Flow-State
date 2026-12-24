@@ -2,9 +2,9 @@ import { useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 
 import { PasswordInput } from "@/components/auth/password-input";
-import { PublicPageLayout } from "@/components/public/public-page-layout";
+import { FormError, PublicPageLayout } from "@/components/public/public-page-layout";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
+import { TextField } from "@/components/ui/text-field";
 import { acceptInvite } from "@/lib/invites-api";
 import { useAuthStore } from "@/stores/auth-store";
 import { useWorkspaceStore } from "@/stores/workspace-store";
@@ -28,10 +28,12 @@ export function LoginPage(): JSX.Element {
   const inviteToken = searchParams.get("invite");
 
   const navigate = useNavigate();
-  const isSubmitting = status === "loading";
+  const [pending, setPending] = useState(false);
+  const isSubmitting = pending || status === "loading";
 
   const onSubmit = async (event: React.FormEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault();
+    if (isSubmitting) return;
 
     const normalizedEmail = email.trim().toLowerCase();
 
@@ -52,6 +54,7 @@ export function LoginPage(): JSX.Element {
 
     setFormError(null);
 
+    setPending(true);
     try {
       await login({
         email: normalizedEmail,
@@ -65,7 +68,7 @@ export function LoginPage(): JSX.Element {
       }
       navigate("/workspaces");
     } catch {
-      // Error state is handled by the auth store.
+      setPending(false);
     }
   };
 
@@ -79,10 +82,10 @@ export function LoginPage(): JSX.Element {
   return (
     <PublicPageLayout
       title="Sign in"
-      description="Use your authorized FlowState account credentials to access the hosted workspace."
+      description="Sign in with your authorized FlowState account."
     >
-      <form className="space-y-4" onSubmit={onSubmit}>
-        <Input
+      <form noValidate className="space-y-4" onSubmit={onSubmit}>
+        <TextField label="Work email"
           type="email"
           placeholder="Work email"
           value={email}
@@ -93,7 +96,7 @@ export function LoginPage(): JSX.Element {
           autoComplete="email"
           required
         />
-        <PasswordInput
+        <PasswordInput label="Password"
           placeholder="Password"
           value={password}
           onChange={(event) => {
@@ -106,22 +109,18 @@ export function LoginPage(): JSX.Element {
           visibilityLabel="password"
         />
 
-        {(formError || apiError) && (
-          <p className="rounded-md border border-destructive/25 bg-destructive/10 px-3 py-2 text-sm text-destructive">
-            {formError ?? apiError}
-          </p>
-        )}
+        <FormError message={formError ?? apiError} />
 
-        <p className="text-xs text-muted-foreground">Password must be at least 8 characters.</p>
+        <p className="text-xs text-fs-muted">Password must be at least 8 characters.</p>
 
-        <Button className="w-full" type="submit" disabled={isSubmitting}>
+        <Button material className="w-full" type="submit" pending={isSubmitting}>
           {isSubmitting ? "Signing in..." : "Continue"}
         </Button>
       </form>
 
-      <p className="mt-4 text-sm text-muted-foreground">
+      <p className="mt-4 text-sm text-fs-muted">
         New here?{" "}
-        <Link className="font-medium text-primary hover:underline" to={inviteToken ? `/register?invite=${encodeURIComponent(inviteToken)}` : "/register"}>
+        <Link className="font-medium text-fs-action hover:underline" to={inviteToken ? `/register?invite=${encodeURIComponent(inviteToken)}` : "/register"}>
           Create an account
         </Link>
       </p>

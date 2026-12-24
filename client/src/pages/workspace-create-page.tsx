@@ -1,10 +1,11 @@
 import { useState, type FormEvent } from "react";
-import { ArrowLeft, Building2 } from "lucide-react";
+import { ArrowLeft } from "lucide-react";
 import { Link, Navigate } from "react-router-dom";
 
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
+import { FormError, PublicPageLayout } from "@/components/public/public-page-layout";
+import { TextField } from "@/components/ui/text-field";
+import { PasswordInput } from "@/components/auth/password-input";
 import { createWorkspace } from "@/lib/workspaces-api";
 import { useWorkspaceStore } from "@/stores/workspace-store";
 
@@ -23,6 +24,10 @@ export function WorkspaceCreatePage(): JSX.Element {
 
   const submit = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault();
+    if (submitting) return;
+    if (name.trim().length < 2) return setError("Enter a workspace name with at least 2 characters.");
+    if (joinCode.length < 8) return setError("Enter a member join code with at least 8 characters.");
+    if (!password) return setError("Enter the creation password.");
     setSubmitting(true);
     setError(null);
     try {
@@ -36,68 +41,23 @@ export function WorkspaceCreatePage(): JSX.Element {
   };
 
   return (
-    <div className="mx-auto w-full max-w-2xl p-6">
-      <Link to="/workspaces" className="mb-5 inline-flex items-center gap-2 text-sm text-muted-foreground hover:text-foreground">
-        <ArrowLeft className="h-4 w-4" />
-        Back to workspaces
+    <PublicPageLayout workspace title="Create a new workspace"
+      description="Workspaces are completely separate. Creation requires the private workspace creation password.">
+      <form noValidate className="grid gap-4" onSubmit={submit} onChange={() => setError(null)}>
+        <TextField label="Workspace name" id="workspace-name" value={name} onChange={event => setName(event.target.value)}
+          minLength={2} maxLength={100} required autoComplete="organization" />
+        <PasswordInput label="Member join code" visibilityLabel="member join code" id="workspace-join-code"
+          value={joinCode} onChange={event => setJoinCode(event.target.value)} minLength={8} maxLength={128}
+          required autoComplete="new-password" aria-describedby="code-hint" />
+        <p id="code-hint" className="-mt-2 text-sm text-fs-muted">Use at least 8 characters. Share this code only with people who should join this workspace.</p>
+        <PasswordInput label="Creation password" visibilityLabel="creation password" id="workspace-password"
+          value={password} onChange={event => setPassword(event.target.value)} required maxLength={512} autoComplete="new-password" />
+        <FormError message={error} />
+        <Button material type="submit" pending={submitting}>{submitting ? "Creating workspace..." : "Create workspace"}</Button>
+      </form>
+      <Link to="/workspaces" className="mt-4 inline-flex min-h-11 items-center gap-2 text-sm">
+        <ArrowLeft size={16}/>Back to workspaces
       </Link>
-      <Card>
-        <CardHeader>
-          <div className="mb-2 flex h-10 w-10 items-center justify-center rounded-xl bg-teal-500/15 text-teal-700 dark:text-teal-300">
-            <Building2 className="h-5 w-5" />
-          </div>
-          <CardTitle>Create a new workspace</CardTitle>
-          <CardDescription>
-            Workspaces are completely separate. Creation requires the private workspace creation password.
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
-          <form className="space-y-4" onSubmit={(event) => void submit(event)}>
-            <div className="space-y-1.5">
-              <label className="text-sm font-medium" htmlFor="workspace-join-code">Member join code</label>
-              <Input
-                id="workspace-join-code"
-                type="password"
-                value={joinCode}
-                onChange={(event) => setJoinCode(event.target.value)}
-                minLength={8}
-                maxLength={128}
-                required
-                autoComplete="new-password"
-              />
-              <p className="text-xs text-muted-foreground">Share this code only with people who should join this workspace.</p>
-            </div>
-            <div className="space-y-1.5">
-              <label className="text-sm font-medium" htmlFor="workspace-name">Workspace name</label>
-              <Input
-                id="workspace-name"
-                value={name}
-                onChange={(event) => setName(event.target.value)}
-                placeholder="Acme Marketing Workspace"
-                minLength={2}
-                maxLength={100}
-                required
-                autoComplete="organization"
-              />
-            </div>
-            <div className="space-y-1.5">
-              <label className="text-sm font-medium" htmlFor="workspace-password">Creation password</label>
-              <Input
-                id="workspace-password"
-                type="password"
-                value={password}
-                onChange={(event) => setPassword(event.target.value)}
-                required
-                autoComplete="new-password"
-              />
-            </div>
-            {error && <p className="text-sm text-red-600 dark:text-red-300">{error}</p>}
-            <Button type="submit" disabled={submitting || !name.trim() || joinCode.length < 8 || !password}>
-              {submitting ? "Creating workspace..." : "Create workspace"}
-            </Button>
-          </form>
-        </CardContent>
-      </Card>
-    </div>
+    </PublicPageLayout>
   );
 }

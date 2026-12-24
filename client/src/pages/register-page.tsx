@@ -2,9 +2,9 @@ import { useEffect, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 
 import { PasswordInput, PasswordStrengthMeter } from "@/components/auth/password-input";
-import { PublicPageLayout } from "@/components/public/public-page-layout";
+import { FormError, PublicPageLayout } from "@/components/public/public-page-layout";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
+import { TextField } from "@/components/ui/text-field";
 import { lookupInvite } from "@/lib/invites-api";
 import { useAuthStore } from "@/stores/auth-store";
 import type { InviteLookup } from "@/types/invite";
@@ -33,7 +33,8 @@ export function RegisterPage(): JSX.Element {
   const clearError = useAuthStore((state) => state.clearError);
 
   const navigate = useNavigate();
-  const isSubmitting = status === "loading";
+  const [pending, setPending] = useState(false);
+  const isSubmitting = pending || status === "loading";
 
   useEffect(() => {
     if (!inviteToken) {
@@ -74,6 +75,7 @@ export function RegisterPage(): JSX.Element {
 
   const onSubmit = async (event: React.FormEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault();
+    if (isSubmitting) return;
 
     const normalizedName = name.trim();
     const normalizedEmail = email.trim().toLowerCase();
@@ -110,6 +112,7 @@ export function RegisterPage(): JSX.Element {
 
     setFormError(null);
 
+    setPending(true);
     try {
       await register({
         name: normalizedName,
@@ -121,16 +124,16 @@ export function RegisterPage(): JSX.Element {
       });
       navigate("/workspaces");
     } catch {
-      // Error state is handled by the auth store.
+      setPending(false);
     }
   };
 
   return (
     <PublicPageLayout
       title="Create account"
-      description="Register for FlowState with a valid email address, a secure password, and acceptance of the governing legal terms."
+      description="Use your work email to get started."
     >
-      <form className="space-y-4" onSubmit={onSubmit}>
+      <form noValidate className="space-y-4" onSubmit={onSubmit}>
         <div className="absolute -left-[10000px] top-auto h-px w-px overflow-hidden" aria-hidden="true">
           <label htmlFor="contact-website">Contact website</label>
           <input
@@ -143,7 +146,7 @@ export function RegisterPage(): JSX.Element {
             autoComplete="off"
           />
         </div>
-        <Input
+        <TextField label="Full name"
           type="text"
           placeholder="Full name"
           value={name}
@@ -155,7 +158,7 @@ export function RegisterPage(): JSX.Element {
           minLength={2}
           required
         />
-        <Input
+        <TextField label="Work email"
           type="email"
           placeholder="Work email"
           value={email}
@@ -167,7 +170,7 @@ export function RegisterPage(): JSX.Element {
           required
         />
         <div className="space-y-2">
-          <PasswordInput
+          <PasswordInput label="Password"
             placeholder="Password"
             value={password}
             onChange={(event) => {
@@ -181,7 +184,7 @@ export function RegisterPage(): JSX.Element {
           />
           <PasswordStrengthMeter password={password} />
         </div>
-        <PasswordInput
+        <PasswordInput label="Confirm password"
           placeholder="Confirm password"
           value={confirmPassword}
           onChange={(event) => {
@@ -195,7 +198,7 @@ export function RegisterPage(): JSX.Element {
         />
 
         {inviteToken && (
-          <div className="rounded-md border border-primary/20 bg-primary/5 px-3 py-2 text-xs text-muted-foreground">
+          <div className="rounded-md border border-primary/20 bg-primary/5 px-3 py-2 text-xs text-fs-muted">
             {inviteLoading
               ? "Checking invite..."
               : inviteError
@@ -206,10 +209,10 @@ export function RegisterPage(): JSX.Element {
           </div>
         )}
 
-        <label className="flex items-start gap-3 rounded-xl border border-border/70 bg-card/70 px-3 py-3 text-sm text-muted-foreground">
+        <label className="flex items-start gap-3 py-1 text-sm text-fs-muted">
           <input
             type="checkbox"
-            className="mt-1 h-4 w-4"
+            className="fs-focus entry-consent mt-0.5 h-5 w-5 shrink-0"
             checked={acceptedLegalTerms}
             onChange={(event) => {
               setAcceptedLegalTerms(event.target.checked);
@@ -218,26 +221,22 @@ export function RegisterPage(): JSX.Element {
             required
           />
           <span>
-            I have read and accept the <Link className="font-medium text-primary hover:underline" to="/privacy">Privacy Policy</Link> and <Link className="font-medium text-primary hover:underline" to="/terms">Terms of Use</Link>.
+            I have read and accept the <Link className="font-medium text-fs-action hover:underline" to="/privacy">Privacy Policy</Link> and <Link className="font-medium text-fs-action hover:underline" to="/terms">Terms of Use</Link>.
           </span>
         </label>
 
-        {(formError || apiError) && (
-          <p className="rounded-md border border-destructive/25 bg-destructive/10 px-3 py-2 text-sm text-destructive">
-            {formError ?? apiError}
-          </p>
-        )}
+        <FormError message={formError ?? apiError} />
 
-        <p className="text-xs text-muted-foreground">The person who creates a workspace becomes its first administrator.</p>
+        <p className="text-xs text-fs-muted">The person who creates a workspace becomes its first administrator.</p>
 
-        <Button className="w-full" type="submit" disabled={isSubmitting}>
+        <Button material className="w-full" type="submit" pending={isSubmitting}>
           {isSubmitting ? "Creating account..." : "Create account"}
         </Button>
       </form>
 
-      <p className="mt-4 text-sm text-muted-foreground">
+      <p className="mt-4 text-sm text-fs-muted">
         Already have an account?{" "}
-        <Link className="font-medium text-primary hover:underline" to={inviteToken ? `/login?invite=${encodeURIComponent(inviteToken)}` : "/login"}>
+        <Link className="font-medium text-fs-action hover:underline" to={inviteToken ? `/login?invite=${encodeURIComponent(inviteToken)}` : "/login"}>
           Sign in
         </Link>
       </p>

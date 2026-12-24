@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import type { RolePermission } from "@/types/roles";
 import { permissionGroups } from "./general-page.constants";
-import { PermissionToggleRow, SettingsModal } from "./general-page.components";
+import { RoleColor, PermissionToggleRow, SettingsModal } from "./general-page.components";
 
 type CreateRoleModalProps = {
   open: boolean;
@@ -60,31 +60,23 @@ export function CreateRoleModal({
       title="Create role"
       description="Design a new role with a name, color, and permission set."
       onClose={onClose}
+      error={rolesError}
+      busy={creatingRole}
+      action={<Button material type="submit" form="create-role-form" disabled={creatingRole}>
+        {creatingRole ? "Creating..." : "Create role"}
+      </Button>}
     >
-      {rolesError && <p className="text-sm text-destructive">{rolesError}</p>}
-      <div className="sticky top-0 z-10 -mx-6 border-b border-border/60 bg-background/95 px-6 py-3 backdrop-blur">
-        <div className="flex items-center justify-end">
-          <Button type="submit" form="create-role-form" disabled={creatingRole}>
-            {creatingRole ? "Creating..." : "Create role"}
-          </Button>
-        </div>
-      </div>
       <form id="create-role-form" className="space-y-4" onSubmit={onSubmit}>
-        <div className="grid gap-3 sm:grid-cols-[1fr_auto]">
+        <div className="grid gap-3 lg:grid-cols-2">
           <Input
-            placeholder="Role name"
+            aria-label="Role name" placeholder="Role name"
             value={newRoleName}
             onChange={(event) => onNameChange(event.target.value)}
           />
-          <Input
-            type="color"
-            value={newRoleColor}
-            onChange={(event) => onColorChange(event.target.value)}
-            className="h-10 w-full sm:w-16"
-          />
+          <RoleColor value={newRoleColor} onChange={onColorChange}/>
         </div>
         <Input
-          placeholder="Search permissions by name, description, or permission key"
+          aria-label="Search permissions" placeholder="Search permissions"
           value={permissionSearch}
           onChange={(event) => setPermissionSearch(event.target.value)}
         />

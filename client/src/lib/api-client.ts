@@ -226,7 +226,7 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
   const cacheKey = buildCacheKey(path, method, token, options.cacheKey);
   const shouldUseCache = method === "GET" && cacheTtlMs > 0 && !options.skipCache;
 
-  if (!headers.has("Content-Type") && options.body) {
+  if (!headers.has("Content-Type") && options.body && !(options.body instanceof FormData)) {
     headers.set("Content-Type", "application/json");
   }
 

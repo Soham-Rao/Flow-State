@@ -1,14 +1,19 @@
-import { Archive, Check, Download, ListChecks, MessageSquare, Paperclip, Plus, Tag, Trash2, Users } from "lucide-react";
+import { Archive, Download, ListChecks, MessageSquare, Paperclip, Plus, Tag, Trash2, Users } from "lucide-react";
 import type React from "react";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { useState } from "react";
+import { BoardPanel } from "./board-panel";
+import { MaterialConfirmDialog } from "@/components/ui/material-dialog";
+import { DateControl } from "@/components/ui/date-control";
+import { ChoiceField } from "@/components/ui/choice-controls";
 import { MentionsField } from "@/components/mentions/mentions-input";
 import { UserHoverCard } from "@/components/users/user-hover-card";
 import { Input } from "@/components/ui/input";
-import { boardGlassModal, boardGlassModalInput, boardGlassOverlay, boardGlassOverlayDark, boardGlassPill, boardGlassSubtle } from "@/pages/boards/board-glass.styles";
+import { boardGlassPill, boardGlassSubtle } from "@/pages/boards/board-glass.styles";
+const boardGlassModalInput = "editor-input";
 import { CommentNote } from "@/pages/boards/board-detail-page.components";
 import {
-  clampYearInDateInput,
+
   coverColorClasses,
   coverColors,
   formatFileSize,
@@ -118,37 +123,29 @@ export function CardDetailModal({
   onCreateChecklist: (event: React.FormEvent<HTMLFormElement>) => Promise<void>;
   checklistSectionRefs: React.MutableRefObject<Record<string, HTMLDivElement | null>>;
 }): JSX.Element | null {
+  const [confirm, setConfirm] = useState<{ title: string; description: string; run: () => void } | null>(null);
+  const [incomplete, setIncomplete] = useState(false);
+  const [discard, setDiscard] = useState(false);
   if (!open || !selectedCardWithList || !cardDraft) return null;
+  const close = () => {
+    if (incomplete || !cardDraft.title.trim() || cardSaveStatus === "idle") setDiscard(true);
+    else closeCardEditor();
+  };
   const card = selectedCardWithList.card;
   return (
-    <div
-      className={`fixed inset-0 z-[70] h-[100dvh] w-screen flex items-center justify-center ${boardGlassOverlay} ${boardGlassOverlayDark} p-4`}
-      onMouseDown={(event) => {
-        if (event.target === event.currentTarget) {
-          closeCardEditor();
-        }
-      }}
-    >
-      <Card
-        className={`flex max-h-[85vh] w-full max-w-2xl flex-col overflow-hidden ${boardGlassModal}`}
-        onMouseDown={(event) => event.stopPropagation()}
-      >
-        <CardHeader className={`sticky top-0 z-10 shrink-0 border-b border-white/10 ${boardGlassSubtle}`}>
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <CardTitle>Edit Card</CardTitle>
-              <CardDescription>{selectedCardWithList.list.name}</CardDescription>
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
+    <BoardPanel title="Edit Card" subtitle={selectedCardWithList.list.name} fallbackId={"card-" + card.id} onClose={close} actions={<>
+      <span className="text-xs text-fs-muted mr-1" role="status">
+        {incomplete || cardSaveStatus === "idle" ? "Unsaved" : cardSaveStatus === "saving" ? "Saving…" : "Saved"}
+      </span>
               <Button
                 type="button"
                 variant="ghost"
                 className="text-amber-600 hover:text-amber-700"
-                onClick={() => { void onArchiveCard(); }}
+              onClick={() => setConfirm({title:"Archive card",description:'Archive “' + card.title + '”?',run:onArchiveCard})}
                 aria-label="Archive card"
               >
-                <Archive className="mr-1 h-4 w-4" />
-                Archive
+                <Archive className="h-4 w-4" />
+
               </Button>
               <Button
                 type="button"
@@ -157,30 +154,23 @@ export function CardDetailModal({
                 onClick={() => onSetCardToDelete(card)}
                 aria-label="Delete card"
               >
-                <Trash2 className="mr-1 h-4 w-4" />
-                Delete
+                <Trash2 className="h-4 w-4" />
+
               </Button>
-              <Button type="button" variant="ghost" onClick={closeCardEditor}>Close</Button>
-              <div className="flex items-center gap-2 text-xs font-medium">
-                {cardSaveStatus === "saving" ? (
-                  <span className="text-muted-foreground">Saving...</span>
-                ) : (
-                  <span className="inline-flex items-center gap-1 text-emerald-600">
-                    <Check className="h-3.5 w-3.5" />
-                    Saved
-                  </span>
-                )}
-              </div>
-            </div>
-          </div>
-        </CardHeader>
-        <CardContent className="min-h-0 flex-1 space-y-4 overflow-y-auto pr-1">
+            <Button material type="button" variant="ghost" onClick={close}>Close</Button>
+          </>}>
+          <MaterialConfirmDialog open={!!confirm} title={confirm?.title ?? ""} description={confirm?.description ?? ""}
+            initialFocus="cancel" overlayClassName="z-[90]" confirmLabel={confirm?.title.startsWith("Archive") ? "Archive" : "Delete"}
+            onCancel={() => setConfirm(null)} onConfirm={() => {setConfirm(null); confirm?.run();}}/>
+          <MaterialConfirmDialog open={discard} title="Discard unsaved edits?" description={"Close “" + card.title + "” without the unsaved changes?"}
+            initialFocus="cancel" overlayClassName="z-[90]" confirmLabel="Discard" onCancel={() => setDiscard(false)} onConfirm={closeCardEditor}/>
+          {cardSaveStatus === "idle" && <p role="alert" className="text-fs-danger">Changes couldn’t be saved. Check the title and edit again to retry.</p>}
           <div className="flex flex-wrap gap-1">
             <p className="text-xs text-muted-foreground">Title</p>
             <Input
               value={cardDraft.title}
               onChange={(e) => { const v = e.target.value; onCardDraftChange((c) => ({ ...c, title: v })); }}
-              placeholder="Card title"
+              aria-label="Card title" placeholder="Card title"
               className={boardGlassModalInput}
             />
           </div>
@@ -189,33 +179,19 @@ export function CardDetailModal({
             <textarea
               value={cardDraft.description}
               onChange={(e) => { const v = e.target.value; onCardDraftChange((c) => ({ ...c, description: v })); }}
-              placeholder="Describe the task"
-              className={`min-h-[140px] w-full rounded-md px-3 py-2 text-sm ${boardGlassModalInput}`}
+              aria-label="Description" placeholder="Describe the task"
+              className={`min-h-[96px] w-full rounded-md px-3 py-2 text-sm ${boardGlassModalInput}`}
             />
           </div>
           <div className="grid gap-3 sm:grid-cols-2">
-            <label className="space-y-1 text-sm">
-              <span className="text-xs text-muted-foreground">Priority</span>
-              <select
-                value={cardDraft.priority}
-                onChange={(e) => { const v = e.target.value as CardPriority; onCardDraftChange((c) => ({ ...c, priority: v })); }}
-                className={`h-10 w-full rounded-md px-3 text-sm ${boardGlassModalInput}`}
-              >
-                <option value="low">Low</option>
-                <option value="medium">Medium</option>
-                <option value="high">High</option>
-                <option value="urgent">Urgent</option>
-              </select>
-            </label>
-            <label className="space-y-1 text-sm">
-              <span className="text-xs text-muted-foreground">Due date</span>
-              <Input
-                type="datetime-local"
-                className={boardGlassModalInput}
-                value={cardDraft.dueDate}
-                onChange={(e) => { const v = clampYearInDateInput(e.target.value); onCardDraftChange((c) => ({ ...c, dueDate: v })); }}
-              />
-            </label>
+            <div className="space-y-1">
+              <span className="text-sm font-medium">Priority</span>
+              <ChoiceField label="Priority" value={cardDraft.priority}
+                options={["Low","Medium","High","Urgent"].map(label=>({label,value:label.toLowerCase()}))}
+                onChange={priority=>onCardDraftChange(c=>({...c,priority:priority as CardPriority}))}/>
+            </div>
+            <DateControl label="Due date" withTime value={cardDraft.dueDate}
+              onChange={dueDate=>onCardDraftChange(c=>({...c,dueDate}))} onIncompleteChange={setIncomplete}/>
           </div>
           <div className="space-y-3">
             <div className="flex items-center gap-2 text-sm font-medium">
@@ -255,7 +231,7 @@ export function CardDetailModal({
                   return (
                     <label key={label.id} className="flex items-center gap-2 text-sm">
                       <input
-                        type="checkbox"
+                        type="checkbox" className="entry-consent h-5 w-5"
                         checked={isSelected}
                         onChange={(event) => {
                           onToggleCardLabel(card.id, label.id, event.target.checked);
@@ -285,7 +261,7 @@ export function CardDetailModal({
                   return (
                     <label key={member.id} className="flex items-center gap-2 text-sm">
                       <input
-                        type="checkbox"
+                        type="checkbox" className="entry-consent h-5 w-5"
                         checked={isSelected}
                         onChange={(event) => {
                           onToggleAssignee(card.id, member.id, event.target.checked);
@@ -317,7 +293,7 @@ export function CardDetailModal({
                 )}
                 <input
                   ref={attachmentInputRef}
-                  type="file"
+                  aria-label="Upload attachments" type="file"
                   multiple
                   className="hidden"
                   onChange={(event) => { void onUploadAttachments(event); }}
@@ -336,7 +312,7 @@ export function CardDetailModal({
               </div>
             </div>
             {attachmentError && (
-              <p className="text-xs text-destructive">{attachmentError}</p>
+              <p role="alert" className="text-sm text-fs-danger">{attachmentError}</p>
             )}
             {selectedCardAttachments.length === 0 ? (
               <p className="text-xs text-muted-foreground">No attachments yet.</p>
@@ -364,7 +340,7 @@ export function CardDetailModal({
                         variant="ghost"
                         size="sm"
                         className={`gap-1 text-red-600 hover:text-red-700 ${boardGlassPill}`}
-                        onClick={() => { void onDeleteAttachment(attachment.id); }}
+                    onClick={() => setConfirm({title:"Delete attachment",description:'Delete “' + attachment.originalName + '”?',run:()=>onDeleteAttachment(attachment.id)})}
                       >
                         <Trash2 className="h-4 w-4" />
                         Delete
@@ -408,7 +384,7 @@ export function CardDetailModal({
                 dropdownMaxHeightClassName="max-h-32"
               />
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <Button type="submit" variant="secondary" size="sm" className={`gap-1 ${boardGlassPill}`}>
+                <Button material type="submit" variant="secondary" size="sm" className={`gap-1 ${boardGlassPill}`}>
                   <Plus className="h-4 w-4" />
                   Add comment
                 </Button>
@@ -437,7 +413,7 @@ export function CardDetailModal({
                     >
                       <div className="flex items-center gap-2">
                         <Input
-                          value={title}
+                          aria-label="Checklist title" value={title}
                           onChange={(event) => {
                             const value = event.target.value;
                             onChecklistTitleDraftChange(checklist.id, value);
@@ -485,14 +461,14 @@ export function CardDetailModal({
                               <div key={item.id} className="flex items-start gap-2">
                                 <input
                                   type="checkbox"
-                                  className="mt-1 h-4 w-4"
+                          aria-label={"Complete " + item.title} className="entry-consent mt-1 h-5 w-5"
                                   checked={item.isDone}
                                   onChange={(event) => {
                                     onToggleChecklistItem(card.id, checklist.id, item, event.target.checked);
                                   }}
                                 />
                                 <Input
-                                  value={itemTitle}
+                                  aria-label="Checklist item" value={itemTitle}
                                   onChange={(event) => {
                                     const value = event.target.value;
                                     onChecklistItemTitleDraftChange(item.id, value);
@@ -536,7 +512,7 @@ export function CardDetailModal({
                           placeholder="New checklist item"
                           className={boardGlassModalInput}
                         />
-                        <Button type="submit" className={`gap-1 ${boardGlassPill}`}>
+                        <Button material type="submit" className={`gap-1 ${boardGlassPill}`}>
                           <Plus className="h-4 w-4" />
                           Add item
                         </Button>
@@ -553,27 +529,12 @@ export function CardDetailModal({
                 placeholder="New checklist title"
                 className={boardGlassModalInput}
               />
-              <Button type="submit" className={`gap-1 ${boardGlassPill}`}>
+              <Button material type="submit" className={`gap-1 ${boardGlassPill}`}>
                 <Plus className="h-4 w-4" />
                 Add checklist
               </Button>
             </form>
           </div>
-        </CardContent>
-      </Card>
-    </div>
+    </BoardPanel>
   );
 }
-
-
-
-
-
-
-
-
-
-
-
-
-

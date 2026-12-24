@@ -1,15 +1,12 @@
-# Advanced Settings and Bug Reporting
+# Support and Bug Reporting
 
-Advanced settings contain lower-frequency operational tools that are still important when something goes wrong or needs follow-up.
+Use Support to report a problem and check its status.
 
-## Current main purpose
+## Sending a report
 
-The main advanced workflow today is the in-app bug report system.
+Open **Settings** and choose **Support**. Check the workspace above the form. Enter a title of at least four characters and details of at least ten characters. Include the steps, expected result and actual result. Omit private links and credentials.
 
-This exists so that:
-
-- users can report bugs without waiting for full SMTP support flows
-- admins can triage issues inside FlowState
+Select **Send report**. If the request fails, edit the retained text or retry. Check **Your recent reports** for its status.
 
 ## What regular users can do
 

@@ -57,21 +57,11 @@ A good rule:
 
 ## Message composer basics
 
-The message composer is the input area where you type and send messages. Depending on the current screen, it may support:
+Press Enter to send or Shift+Enter for a new line. When the mention list is open, Enter selects the highlighted person. Use **Attachments** to choose files and **Voice** to record with microphone permission. The meter follows your microphone level. Choose **Pause** and **Resume** to take a break, **Discard** to cancel, or **Send voice** to post the recording.
 
-- plain text
-- multi-line writing
-- mentions
-- attachments or media
-- reply mode
-- forward or share actions
+Choose **Reply inline** to quote a message in the conversation or **Open reply thread** to discuss it separately. Each conversation and reply thread keeps its own draft while you stay in Threads. Reloading or leaving Threads clears unsent drafts and files.
 
-Take a second to confirm where your composer is pointing before sending. The same typed message means very different things if you are in:
-
-- a DM
-- a public channel
-- a reply drawer
-- a board comment field
+Review the destination before selecting it in the forwarding dialog. The three-dot menu separates **Delete for me** from **Delete for all**. Check the confirmation before continuing.
 
 ## Replies and threaded discussion
 

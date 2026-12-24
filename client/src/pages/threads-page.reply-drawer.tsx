@@ -1,5 +1,10 @@
-import { ArrowRight, CornerUpLeft, Paperclip, Pencil, Trash2 } from "lucide-react";
-import { useState } from "react";
+import { AudioPlayer } from "@/components/ui/audio-player";
+import { ActionMenu } from "@/components/ui/choice-controls";
+import { ThreadReactions } from "./thread-reactions";
+import * as Dialog from "@radix-ui/react-dialog";
+import { useRef } from "react";
+import { Ellipsis, CornerUpLeft, Paperclip } from "lucide-react";
+
 import type { Dispatch, RefObject, SetStateAction } from "react";
 
 import { Button } from "@/components/ui/button";
@@ -7,13 +12,15 @@ import { ThreadComposer } from "./threads-page.composer";
 import { UserHoverCard } from "@/components/users/user-hover-card";
 import type { BoardMember } from "@/types/board";
 import type { ThreadMessageSummary, ThreadReactionDetail, ThreadReplySummary } from "@/types/threads";
-import { THREAD_REACTION_CHOICES } from "./threads-page.constants";
+
 import { ThreadExpandableText } from "./threads-page.long-text";
-import { formatDateHeading, formatDuration, formatTime, formatTimestamp, getAttachmentKind, getInitial } from "./threads-page.utils";
+import { formatDateHeading,  formatTime, formatTimestamp, getAttachmentKind, getInitial } from "./threads-page.utils";
 
 type ThreadsReplyDrawerProps = {
   open: boolean;
   replyOpen: boolean;
+  canWrite: boolean;
+  sendingReply: boolean;
   replyTarget: ThreadMessageSummary | null;
   replyPreviewExpanded: boolean;
   onToggleReplyPreview: () => void;
@@ -32,10 +39,6 @@ type ThreadsReplyDrawerProps = {
   attachmentPreviewUrls: Record<string, string>;
   onSetImagePreview: (preview: { url: string; name: string } | null) => void;
   onSetVideoPreview: (preview: { url: string; name: string } | null) => void;
-  hoveredReplyId: string | null;
-  setHoveredReplyId: Dispatch<SetStateAction<string | null>>;
-  reactionPickerReplyId: string | null;
-  setReactionPickerReplyId: Dispatch<SetStateAction<string | null>>;
   replyReactionDetailsOpenId: string | null;
   replyReactionDetailsByReplyId: Record<string, ThreadReactionDetail[]>;
   replyReactionDetailsLoadingId: string | null;
@@ -60,9 +63,10 @@ type ThreadsReplyDrawerProps = {
   onReplyAttachmentChange: (event: React.ChangeEvent<HTMLInputElement>) => void;
   onReplyRemoveAttachment: (index: number) => void;
   replyRecording: boolean;
+  replyRecordingStream: MediaStream | null;
   replyRecordingDuration: number;
   onReplyStartRecording: () => void;
-  onReplyStopRecording: () => void;
+  onReplyStopRecording: (action?: "pause" | "resume") => void;
   onReplyCancelRecording: () => void;
   replyDraft: string;
   onReplyDraftChange: (value: string) => void;
@@ -77,7 +81,7 @@ type ThreadsReplyDrawerProps = {
 
 export function ThreadsReplyDrawer({
   open,
-  replyOpen,
+  replyOpen, canWrite, sendingReply,
   replyTarget,
   replyPreviewExpanded,
   onToggleReplyPreview,
@@ -96,10 +100,6 @@ export function ThreadsReplyDrawer({
   attachmentPreviewUrls,
   onSetImagePreview,
   onSetVideoPreview,
-  hoveredReplyId,
-  setHoveredReplyId,
-  reactionPickerReplyId,
-  setReactionPickerReplyId,
   replyReactionDetailsOpenId,
   replyReactionDetailsByReplyId,
   replyReactionDetailsLoadingId,
@@ -124,6 +124,7 @@ export function ThreadsReplyDrawer({
   onReplyAttachmentChange,
   onReplyRemoveAttachment,
   replyRecording,
+  replyRecordingStream,
   replyRecordingDuration,
   onReplyStartRecording,
   onReplyStopRecording,
@@ -139,27 +140,30 @@ export function ThreadsReplyDrawer({
   onClose
 }: ThreadsReplyDrawerProps): JSX.Element | null {
   const hasReplyAttachments = (replyTarget?.attachments?.length ?? 0) > 0;
-  const [deleteMenuReplyId, setDeleteMenuReplyId] = useState<string | null>(null);
 
+  const opener = useRef<HTMLElement | null>(null);
   if (!open) return null;
 
   return (
-    <div className="absolute inset-0 z-20">
-      <div
-        className={`absolute inset-0 bg-background/40 transition-opacity ${replyOpen ? "opacity-100" : "opacity-0"}`}
-        onClick={onClose}
-      />
-      <div
-        className={`absolute right-0 top-0 flex h-full w-full max-w-[1100px] flex-col border-l border-border/70 bg-card/95 shadow-xl transition-transform duration-200 ${
-          replyOpen ? "translate-x-0" : "translate-x-full"
-        }`}
-        onClick={(event) => event.stopPropagation()}
-      >
+    <Dialog.Root open={replyOpen} onOpenChange={next=>{if (!next) onClose();}}>
+      <Dialog.Portal>
+        <Dialog.Overlay className="thread-reply-overlay fixed inset-0 z-[60]" data-fs-surface="scrim">
+          <Dialog.Content className="thread-replies" data-fs-surface="reading" aria-describedby={undefined}
+            onOpenAutoFocus={event=>{
+              opener.current=document.activeElement as HTMLElement;
+              event.preventDefault();
+              if (event.currentTarget instanceof HTMLElement) event.currentTarget.focus();
+            }}
+            onCloseAutoFocus={event=>{event.preventDefault(); opener.current?.focus({preventScroll:true});}}
+            onEscapeKeyDown={event=>{
+              if (event.target instanceof Element && event.target.closest("[data-mentions-open]")) event.preventDefault();
+              else if (editingReplyId) {event.preventDefault(); onCancelEditingReply();}
+            }}>
         <div className="sticky top-0 z-10 border-b border-border/70 bg-card/95 p-4">
           <div className="flex items-center justify-between">
-            <p className="text-xs font-semibold uppercase tracking-[0.2em] text-muted-foreground">Reply thread</p>
+            <Dialog.Title className="font-semibold">Reply thread</Dialog.Title>
             <Button variant="ghost" size="sm" onClick={onClose}>
-              Close
+              Back to conversation
             </Button>
           </div>
           {replyTarget && (
@@ -194,11 +198,10 @@ export function ThreadsReplyDrawer({
                   {replyTarget.voiceNote && (
                     <div className="mt-2 flex items-center gap-2 rounded-lg border border-border/60 bg-background/70 px-2 py-1">
                       {voiceUrls[replyTarget.voiceNote.id] ? (
-                        <audio controls src={voiceUrls[replyTarget.voiceNote.id]} className="h-8 w-40" />
+                        <AudioPlayer key={replyTarget.voiceNote.id} src={voiceUrls[replyTarget.voiceNote.id]} duration={replyTarget.voiceNote.durationSec} />
                       ) : (
                         <div className="text-[11px] text-muted-foreground">Loading voice message…</div>
                       )}
-                      <span className="text-[11px] text-muted-foreground">{formatDuration(replyTarget.voiceNote.durationSec)}</span>
                     </div>
                   )}
                   {hasReplyAttachments && replyAttachmentOpen && (
@@ -211,7 +214,7 @@ export function ThreadsReplyDrawer({
                             key={attachment.id}
                             type="button"
                             className="flex w-full items-center gap-2 rounded-md border border-border/60 bg-background/80 px-2 py-1 text-[11px] text-muted-foreground hover:text-foreground"
-                            onDoubleClick={() => {
+                            onClick={() => {
                               if (kind === "image" && previewUrl) {
                                 onSetImagePreview({ url: previewUrl, name: attachment.originalName });
                                 return;
@@ -251,10 +254,10 @@ export function ThreadsReplyDrawer({
         <div
           ref={replyListRef}
           onScroll={onReplyScroll}
-          className="min-h-0 flex-1 space-y-2 overflow-y-auto px-4 py-3"
+          className="thread-feed min-h-0 flex-1 overflow-y-auto px-4 py-3"
         >
           {replyLoadingOlder && (
-            <div className="text-center text-[11px] text-muted-foreground">Loading older replies...</div>
+            <div role="status" className="absolute inset-x-0 top-0 text-center text-xs text-fs-muted">Loading older replies...</div>
           )}
           {replies.length === 0 && !replyLoadingOlder && (
             <p className="text-xs text-muted-foreground">No replies yet.</p>
@@ -274,7 +277,6 @@ export function ThreadsReplyDrawer({
             const isEdited = !isDeleted && new Date(reply.updatedAt).getTime() > new Date(reply.createdAt).getTime();
             const canEdit = isMine && !isDeleted && Date.now() - new Date(reply.createdAt).getTime() <= 15 * 60 * 1000;
             const canDeleteForAll = isMine && !isDeleted;
-            const deleteMenuOpen = deleteMenuReplyId === reply.id;
             const replyBodyText = isDeleted
               ? reply.body && reply.body.trim().length > 0
                 ? reply.body
@@ -306,20 +308,16 @@ export function ThreadsReplyDrawer({
               </UserHoverCard>
             );
             const leadingAvatar = !isMine ? (showAvatar ? avatar : <div className="h-9 w-9" />) : null;
-            const isHovered = hoveredReplyId === reply.id;
-            const showActionRail = isHovered && !isDeleted;
-            const showReactionPicker = showActionRail && reactionPickerReplyId === reply.id;
             const hasReactions = reply.reactions.length > 0;
             const voiceNote = reply.voiceNote;
             const voiceUrl = voiceNote ? voiceUrls[voiceNote.id] : null;
             const voicePlayer = voiceNote ? (
               <div className="mt-2 flex items-center gap-2 rounded-lg border border-border/60 bg-background/70 px-2 py-1">
                 {voiceUrl ? (
-                  <audio controls src={voiceUrl} className="h-8 w-40" />
+                  <AudioPlayer key={voiceUrl} src={voiceUrl} duration={voiceNote.durationSec} />
                 ) : (
                   <div className="text-[11px] text-muted-foreground">Loading voice message…</div>
                 )}
-                <span className="text-[11px] text-muted-foreground">{formatDuration(voiceNote.durationSec)}</span>
               </div>
             ) : null;
             const attachments = reply.attachments ?? [];
@@ -338,8 +336,7 @@ export function ThreadsReplyDrawer({
                           src={previewUrl}
                           alt={attachment.originalName}
                           className="h-40 w-56 max-w-full rounded-md object-cover block"
-                          onDoubleClick={() =>
-                            onSetImagePreview({ url: previewUrl, name: attachment.originalName })
+                          role="button" tabIndex={0} onKeyDown={e=>{if (e.key==="Enter" || e.key===" ") { e.preventDefault(); e.currentTarget.click(); }}} onClick={() => onSetImagePreview({ url: previewUrl, name: attachment.originalName })
                           }
                         />
                       </div>
@@ -370,7 +367,7 @@ export function ThreadsReplyDrawer({
                             onSetVideoPreview({ url: previewUrl, name: attachment.originalName })
                           }
                         />
-                        <p className="mt-1 text-[11px] text-muted-foreground">Click to play, double click to expand</p>
+                        <button type="button" className="fs-tool text-xs" onClick={()=>onSetVideoPreview({url:previewUrl,name:attachment.originalName})}>Expand video</button>
                       </div>
                     ) : (
                       <div key={attachment.id} className="w-full max-w-full rounded-lg border border-border/60 bg-background/70 px-3 py-2 text-[11px] text-muted-foreground">
@@ -381,7 +378,7 @@ export function ThreadsReplyDrawer({
                   if (kind === "audio") {
                     return previewUrl ? (
                       <div key={attachment.id} className="w-full rounded-lg border border-border/60 bg-background/70 px-2 py-1">
-                        <audio controls src={previewUrl} className="h-8 w-full" />
+                        <AudioPlayer key={previewUrl} src={previewUrl} />
                       </div>
                     ) : (
                       <div key={attachment.id} className="w-full rounded-lg border border-border/60 bg-background/70 px-3 py-2 text-[11px] text-muted-foreground">
@@ -394,7 +391,7 @@ export function ThreadsReplyDrawer({
                       key={attachment.id}
                       type="button"
                       className="flex w-full items-center gap-2 rounded-md border border-border/60 bg-background/80 px-2 py-1 text-[11px] text-muted-foreground hover:text-foreground"
-                      onDoubleClick={() => onDownloadReplyAttachment(attachment.id, attachment.originalName)}
+                      onClick={() => onDownloadReplyAttachment(attachment.id, attachment.originalName)}
                     >
                       <Paperclip className="h-3 w-3" />
                       <span className="max-w-[200px] truncate">{attachment.originalName}</span>
@@ -406,12 +403,13 @@ export function ThreadsReplyDrawer({
 
             const bubble = (
               <div
-                className={`min-w-0 flex-1 rounded-2xl border px-4 py-3 ${
+                data-mine={isMine} className={`thread-bubble min-w-0 flex-1 rounded-2xl border px-4 py-3 ${
                   isMine
                     ? "border-sky-400/40 bg-sky-500/15"
                     : "border-emerald-400/40 bg-emerald-500/15"
                 }`}
               >
+                <div className="thread-byline"><strong>{isMine ? "You" : reply.author.displayName || reply.author.name}</strong><time dateTime={reply.createdAt}>{formatTime(reply.createdAt)}</time></div>
                 {replyBlock}
                 {isEdited && !isEditing && (
                   <p className="mb-1 text-[10px] font-semibold uppercase tracking-[0.2em] text-muted-foreground">
@@ -427,7 +425,7 @@ export function ThreadsReplyDrawer({
                       value={editingReplyDraft}
                       onChange={(event) => setEditingReplyDraft(event.target.value)}
                       onKeyDown={(event) => {
-                        if (event.key === "Enter" && !event.shiftKey) {
+                        if (event.key === "Enter" && !event.nativeEvent.isComposing && !event.shiftKey) {
                           event.preventDefault();
                           void onSaveReplyEdit(reply);
                         }
@@ -449,8 +447,8 @@ export function ThreadsReplyDrawer({
                   <ThreadExpandableText text={replyBodyText} className="whitespace-pre-line text-[15px] text-foreground" />
                 ) : null}
                 {attachmentList}
-                <div className="mt-2 flex items-center gap-2 text-[11px] text-muted-foreground">
-                  <span className="mr-auto whitespace-nowrap">{formatTime(reply.createdAt)}</span>
+                <div className="thread-meta flex items-center">
+                  {!isDeleted && !isEditing  && <ThreadReactions onPick={emoji=>void onToggleReplyReaction(reply.id,emoji)}/>}
                   {!isEditing && (
                     <div className="flex shrink-0 items-center gap-2">
                       {!isDeleted && (
@@ -459,73 +457,22 @@ export function ThreadsReplyDrawer({
                             type="button"
                             className="rounded-full border border-border/60 px-2 py-0.5 text-xs text-muted-foreground hover:text-primary"
                             onClick={() => onOpenInlineReply(reply)}
-                            aria-label="Reply inline"
+                            hidden={!canWrite} aria-label="Reply inline"
                           >
                             <CornerUpLeft className="h-4 w-4" />
                           </button>
-                          <button
-                            type="button"
-                            className="rounded-full border border-border/60 px-2 py-0.5 text-xs text-muted-foreground hover:text-primary"
-                            onClick={() => onOpenForwardPicker(reply)}
-                            aria-label="Forward message"
-                          >
-                            <ArrowRight className="h-4 w-4" />
-                          </button>
-                        </>
-                      )}
-                      {isMine && !isDeleted && (
-                        <button
-                          type="button"
-                          className={`rounded-full border border-border/60 px-2 py-0.5 text-xs ${canEdit ? "text-muted-foreground hover:text-primary" : "cursor-not-allowed text-muted-foreground/50"}`}
-                          onClick={() => {
-                            if (canEdit) {
-                              onStartEditingReply(reply);
-                            }
-                          }}
-                          aria-label="Edit reply"
-                          title={canEdit ? "Edit reply" : "Editing is available for 15 minutes"}
-                          disabled={!canEdit}
-                        >
-                          <Pencil className="h-4 w-4" />
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        className="rounded-full border border-border/60 px-2 py-0.5 text-xs text-muted-foreground hover:text-primary"
-                        onClick={() => setDeleteMenuReplyId((current) => (current === reply.id ? null : reply.id))}
-                        aria-label="Delete reply"
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </button>
-                    </div>
+                      <ActionMenu trigger={<button type="button" aria-label="More reply actions"><Ellipsis size={16}/></button>}
+                        actions={[
+                          {label:"Forward", onSelect:()=>onOpenForwardPicker(reply)},
+                          ...(canWrite && isMine ? [{label:canEdit ? "Edit" : "Edit expired (15 minutes)", disabled:!canEdit, onSelect:()=>onStartEditingReply(reply)}] : []),
+                          ...(canWrite ? [{label:"Delete for me",onSelect:()=>onRequestDeleteReply({reply,scope:"me"})}] : []),
+                          ...(canWrite && canDeleteForAll ? [{label:"Delete for all",onSelect:()=>onRequestDeleteReply({reply,scope:"all"})}] : [])
+                        ]}/>
+                    </>
                   )}
                 </div>
-                {!isEditing && deleteMenuOpen && (
-                  <div className="mt-2 flex flex-wrap gap-2 text-[11px] text-muted-foreground">
-                    <button
-                      type="button"
-                      className="rounded-full border border-amber-500/60 bg-amber-500/10 px-2 py-0.5 text-[11px] text-amber-700 hover:text-amber-600"
-                      onClick={() => {
-                        onRequestDeleteReply({ reply, scope: "me" });
-                        setDeleteMenuReplyId(null);
-                      }}
-                    >
-                      Delete for me
-                    </button>
-                    {canDeleteForAll && (
-                      <button
-                        type="button"
-                        className="rounded-full border border-rose-500/60 bg-rose-500/10 px-2 py-0.5 text-[11px] text-rose-600 hover:text-rose-500"
-                        onClick={() => {
-                          onRequestDeleteReply({ reply, scope: "all" });
-                          setDeleteMenuReplyId(null);
-                        }}
-                      >
-                        Delete for all
-                      </button>
-                    )}
-                  </div>
-                )}
+              )}
+            </div>
             </div>
             );
 
@@ -577,7 +524,7 @@ export function ThreadsReplyDrawer({
               );
             });
             const replyReactionDetailsPanel = replyReactionDetailsOpen ? (
-              <div className="mt-2 space-y-2 rounded-lg border border-border/60 bg-background/70 px-3 py-2 text-[11px] text-muted-foreground">
+              <div className="thread-reaction-details mt-2 space-y-2 rounded-lg border border-border/60 bg-background/70 px-3 py-2 text-[11px] text-muted-foreground">
                 {replyReactionDetailsLoadingId === reply.id && (
                   <p>Loading reactions...</p>
                 )}
@@ -602,46 +549,11 @@ export function ThreadsReplyDrawer({
                 )}
               </div>
             ) : null;
-            const actionRail = (
-              <div className={`relative flex h-6 w-6 items-center justify-center transition ${showActionRail ? "opacity-100" : "opacity-0 pointer-events-none"}`}>
-                <button
-                  type="button"
-                  className="rounded-full border border-border/60 px-2 py-0.5 text-[10px] text-muted-foreground hover:text-primary"
-                  onClick={(event) => {
-                    event.stopPropagation();
-                    if (!showActionRail) return;
-                    setReactionPickerReplyId((current) => (current === reply.id ? null : reply.id));
-                  }}
-                >
-                  <span aria-hidden="true">🙂</span>
-                </button>
-                {showReactionPicker && (
-                  <div className={`absolute top-full mt-1 flex items-center gap-1 rounded-lg border border-border/60 bg-background/90 p-1 shadow-sm ${isMine ? "right-0" : "left-0"}`}>
-                    {THREAD_REACTION_CHOICES.map((emoji) => (
-                      <button
-                        key={`${reply.id}-${emoji}-pick`}
-                        type="button"
-                        className="rounded-full border border-border/60 px-2 py-0.5 text-[10px] text-muted-foreground hover:text-primary"
-                        onClick={(event) => {
-                          event.stopPropagation();
-                          void onToggleReplyReaction(reply.id, emoji);
-                          setReactionPickerReplyId(null);
-                        }}
-                      >
-                        {emoji}
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
-            );
 
             const replyBody = (
-              <div className={`flex min-w-[260px] max-w-[75%] flex-col ${isMine ? "items-end self-end" : "items-start self-start"}`}>
+              <div className={`thread-stack flex min-w-0 flex-col ${isMine ? "items-end self-end" : "items-start self-start"}`}>
                 <div className="inline-flex items-center gap-2">
-                  {isMine && actionRail}
                   {bubble}
-                  {!isMine && actionRail}
                 </div>
                 {reactionStrip || replyReactionDetailsToggle || replyReactionDetailsPanel ? (
                   <div className={`mt-1 flex w-full flex-col ${isMine ? "items-end" : "items-start"}`}>
@@ -664,12 +576,7 @@ export function ThreadsReplyDrawer({
                 )}
                 <div
                   className={`flex ${isMine ? "justify-end" : "justify-start"}`}
-                onMouseEnter={() => setHoveredReplyId(reply.id)}
-                onMouseLeave={() => {
-                  setHoveredReplyId((current) => (current === reply.id ? null : current));
-                  setReactionPickerReplyId((current) => (current === reply.id ? null : current));
-                  setDeleteMenuReplyId((current) => (current === reply.id ? null : current));
-                }}
+
               >
                 <div className={`flex items-start gap-4 ${isMine ? "justify-end" : ""}`}>
                   {leadingAvatar}
@@ -705,8 +612,8 @@ export function ThreadsReplyDrawer({
           </div>
         )}
 
-        <div className="border-t border-border/70 bg-background/70 p-4">
-          <ThreadComposer
+        <div className="reply-footer">
+          {canWrite ? <ThreadComposer reply
             inlineReplyTarget={replyInlineTarget}
             onCancelInlineReply={onCancelReplyInline}
             messageDraft={replyDraft}
@@ -720,24 +627,17 @@ export function ThreadsReplyDrawer({
             onPickAttachments={onReplyPickAttachments}
             sendError={replyError}
             recording={replyRecording}
-            recordingDuration={replyRecordingDuration}
+            recordingStream={replyRecordingStream} recordingDuration={replyRecordingDuration}
             onCancelRecording={onReplyCancelRecording}
             onStopRecording={onReplyStopRecording}
             onStartRecording={onReplyStartRecording}
-            sending={false}
+            sending={sendingReply}
             onSendMessage={onSendReply}
-          />
+          /> : <p className="text-center text-sm text-fs-muted">This channel is read-only.</p>}
         </div>
-      </div>
-    </div>
+          </Dialog.Content>
+        </Dialog.Overlay>
+      </Dialog.Portal>
+    </Dialog.Root>
   );
 }
-
-
-
-
-
-
-
-
-

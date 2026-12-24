@@ -65,8 +65,9 @@ export function AssignRolesModal({
       title="Assign roles"
       description="Assign roles to people who have joined the workspace."
       onClose={onClose}
+      error={rolesError}
+      busy={savingUsers.size > 0}
     >
-      {rolesError && <p className="text-sm text-destructive">{rolesError}</p>}
       {rolesLoading ? (
         <p className="text-sm text-muted-foreground">Loading assignments...</p>
       ) : (

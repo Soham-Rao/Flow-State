@@ -1,5 +1,5 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { MemoryRouter } from "react-router-dom";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { Link, MemoryRouter } from "react-router-dom";
 import { vi } from "vitest";
 
 import { ThreadsPage } from "@/pages/threads-page";
@@ -91,6 +91,7 @@ vi.mock("@/lib/mentions-api", () => ({
 
 describe("ThreadsPage", () => {
   beforeEach(() => {
+    vi.clearAllMocks();
     listDmUsers.mockResolvedValue([
       {
         id: "user-1",
@@ -207,9 +208,90 @@ describe("ThreadsPage", () => {
       expect(markThreadMessageMentionsSeen).toHaveBeenCalledWith(["msg-1"]);
     });
   });
+
+  const open = async () => {
+    render(<MemoryRouter initialEntries={["/threads?tab=dms&dm=conv-1"]}>
+      <Link to="/threads?tab=channels&channel=c2">Switch room</Link>
+      <Link to="/threads?tab=dms&dm=conv-1">Return</Link>
+      <ThreadsPage/>
+    </MemoryRouter>);
+    await screen.findByText("Hello Ada");
+    return screen.getByPlaceholderText("Write a message...");
+  };
+  const type = (field:HTMLElement,value:string)=>fireEvent.change(field,{target:{value}});
+  const enter = (field:HTMLElement)=>fireEvent.keyDown(field,{key:"Enter"});
+  const delivered = async (id:string,body:string) => {
+    const [sample] = await listThreadMessages();
+    return {...sample,id,body};
+  };
+  const openReply = async () => {
+    fireEvent.click(screen.getByLabelText("Open reply thread"));
+    return screen.findByPlaceholderText("Write a reply...");
+  };
+
+  it.each(["main","reply"])("protects %s composition, modified Enter and duplicate submissions",async kind=>{
+    const main = await open();
+    const field=kind==="main"?main:await openReply();
+    const send=kind==="main"?createThreadMessage:createThreadReply;
+    type(field,"Intended");
+    for(const modifier of [{shiftKey:true},{ctrlKey:true},{metaKey:true},{isComposing:true},{keyCode:229}]){
+      fireEvent.keyDown(field,{key:"Enter",...modifier});
+    }
+    expect(send).not.toHaveBeenCalled();
+    let finish!: (value:unknown)=>void;
+    send.mockReturnValueOnce(new Promise(resolve=>{finish=resolve;}));
+    enter(field);
+    enter(field);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send).toHaveBeenCalledWith(kind==="main"?"conv-1":"msg-1",expect.objectContaining({body:"Intended"}),undefined);
+    type(field,"Next draft");
+    await act(async()=>finish(await delivered("sent","Intended")));
+    expect(field).toHaveValue("Next draft");
+  });
+
+  it.each(["main","reply"])("retries a rejected %s file without creating a second post",async kind=>{
+    const main=await open();
+    const field=kind==="main"?main:await openReply();
+    const send=kind==="main"?createThreadMessage:createThreadReply;
+    const upload=kind==="main"?createThreadMessageAttachments:createThreadReplyAttachments;
+    const file=new File(["test"],"sample.txt",{type:"text/plain"});
+    const picker=screen.getByLabelText(kind==="main"?"Attach message files":"Attach reply files");
+    fireEvent.change(picker,{target:{files:[file]}});
+    fireEvent.click(screen.getByLabelText("Remove sample.txt"));
+    expect(screen.queryByText("sample.txt")).toBeNull();
+    fireEvent.change(picker,{target:{files:[file]}});
+    type(field,"With file");
+    send.mockRejectedValueOnce(new Error("Upload refused"))
+      .mockResolvedValueOnce(await delivered("delivered","With file"));
+    enter(field);
+    expect(await screen.findByText("Upload refused")).toBeInTheDocument();
+    expect(field).toHaveValue("With file");
+    enter(field);
+    await waitFor(()=>expect(field).toHaveValue(""));
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(send).toHaveBeenLastCalledWith(kind==="main"?"conv-1":"msg-1",expect.objectContaining({body:"With file"}),{files:[file]});
+    expect(upload).not.toHaveBeenCalled();
+  });
+
+  it("does not copy drafts or a late response into a different channel",async()=>{
+    listChannelConversations.mockResolvedValue([{id:"c2",name:"Design",type:"channel",memberCount:1}]);
+    listChannelMembers.mockResolvedValue([]);
+    const main=await open();
+    let finish!: (value:unknown)=>void;
+    createThreadMessage.mockReturnValueOnce(new Promise(resolve=>{finish=resolve;}));
+    type(main,"Late post");
+    enter(main);
+    type(main,"DM draft");
+    fireEvent.click(screen.getByText("Switch room"));
+    await screen.findByPlaceholderText("Search channels");
+    const channel=await screen.findByPlaceholderText("Write a message...");
+    expect(channel).toHaveValue("");
+    type(channel,"Channel draft");
+    await act(async()=>finish(await delivered("late","Late post")));
+    expect(screen.queryByText("Late post")).toBeNull();
+    expect(channel).toHaveValue("Channel draft");
+    fireEvent.click(screen.getByText("Return"));
+    await screen.findByPlaceholderText("Search teammates");
+    expect(await screen.findByPlaceholderText("Write a message...")).toHaveValue("DM draft");
+  });
 });
-
-
-
-
-

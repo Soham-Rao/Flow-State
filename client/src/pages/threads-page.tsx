@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowDown, MessageSquareText, Users } from "lucide-react";
+import { PermissionFields } from "@/components/ui/permission-fields";
+import { useEffect, useMemo, useState } from "react";
+import { ArrowDown, ArrowLeft, MessageSquareText, Users, Settings2 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
-import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { MaterialConfirmDialog as ConfirmDialog } from "@/components/ui/material-dialog";
 import { PresenceIndicator } from "@/components/users/presence-indicator";
 import { ThreadComposer } from "./threads-page.composer";
 import { ThreadsForwardModal } from "./threads-page.forward-modal";
@@ -47,6 +48,7 @@ export function ThreadsPage(): JSX.Element {
     channelDescriptionDraft,
     setChannelDescriptionDraft,
     channelSaveState,
+    canRead, canWrite, memberError, retryMembers, checked, sendingReply,
     canManageChannel,
     canEditChannel,
     canAddChannelMembers,
@@ -83,10 +85,6 @@ export function ThreadsPage(): JSX.Element {
     messageListRef,
     handleMessageScroll,
     replySeenCounts,
-    hoveredMessageId,
-    setHoveredMessageId,
-    reactionPickerMessageId,
-    setReactionPickerMessageId,
     reactionDetailsOpenId,
     reactionDetailsByMessageId,
     reactionDetailsLoadingId,
@@ -101,8 +99,6 @@ export function ThreadsPage(): JSX.Element {
     editingDraft,
     setEditingDraft,
     editingError,
-    deleteMenuMessageId,
-    setDeleteMenuMessageId,
     setDeleteConfirm,
     voiceUrls,
     attachmentPreviewUrls,
@@ -134,6 +130,7 @@ export function ThreadsPage(): JSX.Element {
     handlePickAttachments,
     sendError,
     recording,
+    recordingStream,
     recordingDuration,
     cancelRecording,
     stopRecording,
@@ -170,10 +167,6 @@ export function ThreadsPage(): JSX.Element {
     handleReplyScroll,
     jumpToNextReplyMention,
     jumpToLatestReply,
-    hoveredReplyId,
-    setHoveredReplyId,
-    reactionPickerReplyId,
-    setReactionPickerReplyId,
     handleToggleReplyReaction,
     replyDraft,
     setReplyDraft,
@@ -183,6 +176,7 @@ export function ThreadsPage(): JSX.Element {
     handleReplyAttachmentChange,
     handleReplyRemoveAttachment,
     replyRecording,
+    replyRecordingStream,
     replyRecordingDuration,
     startReplyRecording,
     stopReplyRecording,
@@ -205,8 +199,30 @@ export function ThreadsPage(): JSX.Element {
     closeReplyThread
   } = useThreadsController();
 
-  const [listOpen, setListOpen] = useState(false);
+  const [removing, setRemoving] = useState<{id:string; name:string} | null>(null);
   const [showChannelSettings, setShowChannelSettings] = useState(false);
+  useEffect(() => {
+    if (!canWrite) {
+      setMessageSelectionMode(false);
+      setBulkDeleteOpen(false);
+      setDeleteConfirm(null);
+      setReplyDeleteConfirm(null);
+      if (recording) cancelRecording();
+      if (replyRecording) cancelReplyRecording();
+      if (editingMessageId) cancelEditingMessage();
+      if (editingReplyId) cancelEditingReply();
+    }
+    if (!canRead) {
+      if (replyOpen) closeReplyThread();
+      if (forwardOpen) closeForwardPicker();
+      setImagePreview(null);
+      setVideoPreview(null);
+      setDeleteConfirm(null);
+      setReplyDeleteConfirm(null);
+      setBulkDeleteOpen(false);
+    }
+  }, [canWrite, canRead, recording, replyRecording, editingMessageId, editingReplyId]);
+
   const [permissionsOpenFor, setPermissionsOpenFor] = useState<string | null>(null);
   const [leaveConfirmOpen, setLeaveConfirmOpen] = useState(false);
   const [deleteChannelConfirmOpen, setDeleteChannelConfirmOpen] = useState(false);
@@ -214,16 +230,15 @@ export function ThreadsPage(): JSX.Element {
   const [selectedMessageIds, setSelectedMessageIds] = useState<string[]>([]);
   const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
 
-  const listToggleRef = useRef<HTMLButtonElement | null>(null);
-  const listPanelRef = useRef<HTMLDivElement | null>(null);
+
 
   const isDm = activeConversation?.type === "dm";
   const isChannel = activeConversation?.type === "channel";
-  const tabBadgeCount = activeTab === "channels" ? channelBadgeCount : dmBadgeCount;
+
   const selectedMessageSet = useMemo(() => new Set(selectedMessageIds), [selectedMessageIds]);
   const selectedMessageCount = selectedMessageIds.length;
   const selectableMessageCount = messages.filter((message) => !message.deletedAt).length;
-  const canSelectMessages = selectableMessageCount > 0;
+  const canSelectMessages = canWrite && selectableMessageCount > 0;
   const channelSaveStatus =
     !canEditChannel
       ? "Read-only"
@@ -272,6 +287,9 @@ export function ThreadsPage(): JSX.Element {
     setSearchParams((prev) => {
       const next = new URLSearchParams(prev);
       next.set("tab", tab);
+      next.delete("mention");
+      next.delete("reply");
+      next.delete("replyMention");
       next.delete("view");
       if (tab === "dms") {
         next.delete("channel");
@@ -296,26 +314,11 @@ export function ThreadsPage(): JSX.Element {
   }, [activeTab, isChannel, activeConversation?.id, searchParams]);
 
   useEffect(() => {
-    if (!listOpen) return;
-    const handleMouseDown = (event: MouseEvent) => {
-      const target = event.target as Node | null;
-      if (!target) return;
-      if (listToggleRef.current?.contains(target)) return;
-      if (listPanelRef.current?.contains(target)) return;
-      setListOpen(false);
-    };
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        setListOpen(false);
-      }
-    };
-    document.addEventListener("mousedown", handleMouseDown);
-    document.addEventListener("keydown", handleKeyDown);
-    return () => {
-      document.removeEventListener("mousedown", handleMouseDown);
-      document.removeEventListener("keydown", handleKeyDown);
-    };
-  }, [listOpen]);
+    setPermissionsOpenFor(null);
+    setRemoving(null);
+    setLeaveConfirmOpen(false);
+    setDeleteChannelConfirmOpen(false);
+  }, [activeConversation?.id]);
 
   useEffect(() => {
     if (!permissionsOpenFor) return;
@@ -323,11 +326,11 @@ export function ThreadsPage(): JSX.Element {
       const target = event.target as Element | null;
       if (!target) return;
       const root = document.querySelector(`[data-permissions-root="${permissionsOpenFor}"]`);
-      if (root && root.contains(target)) return;
+      if (root?.contains(target) || target.closest('[role="listbox"],[role="option"]')) return;
       setPermissionsOpenFor(null);
     };
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
+      if (event.key === "Escape" && !document.querySelector('[role="listbox"]')) {
         setPermissionsOpenFor(null);
       }
     };
@@ -340,30 +343,8 @@ export function ThreadsPage(): JSX.Element {
   }, [permissionsOpenFor]);
 
   return (
-    <div className="relative flex h-[calc(100vh-5.25rem)] flex-col overflow-hidden">
-      <button
-        ref={listToggleRef}
-        type="button"
-        onClick={() => setListOpen((open) => !open)}
-        className="group absolute left-2 top-2 z-30 flex h-7 w-7 items-center justify-center rounded-full border border-border/70 bg-card/90 text-foreground shadow-sm transition hover:bg-card"
-        aria-label={activeTab === "channels" ? "Toggle channels list" : "Toggle direct messages list"}
-      >
-        {activeTab === "channels" ? (
-          <MessageSquareText className="h-4 w-4" />
-        ) : (
-          <Users className="h-4 w-4" />
-        )}
-        {tabBadgeCount > 0 && (
-          <span className="absolute -right-1 -top-1 rounded-full bg-rose-500 px-1.5 py-0.5 text-[10px] font-semibold text-white">
-            {tabBadgeCount}
-          </span>
-        )}
-      </button>
-
-      <div
-        ref={listPanelRef}
-        className={`absolute left-3 top-14 z-20 w-72 transition-all duration-200 ${listOpen ? "translate-y-0 opacity-100" : "-translate-y-2 opacity-0 pointer-events-none"}`}
-      >
+    <div data-fs-surface="canvas" className="thread-work" data-selected={Boolean(activeConversation)}>
+      <div className="thread-index" data-fs-surface="glass">
         <ThreadsSidebar
           activeTab={activeTab}
           dmBadgeCount={dmBadgeCount}
@@ -393,7 +374,9 @@ export function ThreadsPage(): JSX.Element {
         />
       </div>
 
-      <section className="relative flex min-h-0 flex-1 overflow-hidden rounded-2xl border border-border/70 bg-card/60 shadow-sm">
+      <section data-fs-surface="reading" className="thread-room relative flex min-h-0 flex-1 overflow-hidden">
+        {activeConversation && <button type="button" className="thread-back" aria-label="Back to conversations"
+          onClick={() => setSearchParams({tab:activeTab})}><ArrowLeft size={19}/></button>}
         {activeTab === "dms" && !isDm && (
           <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 text-center text-sm text-muted-foreground">
             <Users className="h-10 w-10 text-muted-foreground" />
@@ -410,7 +393,7 @@ export function ThreadsPage(): JSX.Element {
 
         {isDm && activeTab === "dms" && (
           <div className="flex min-h-0 flex-1 flex-col">
-            <div className="sticky top-0 z-0 flex flex-wrap items-center justify-between gap-3 border-b border-border/60 bg-card/95 pl-12 pr-4 py-2.5 backdrop-blur">
+            <div className="thread-heading sticky top-0 z-0 flex flex-wrap items-center justify-between gap-3 border-b border-border/60 bg-card/95 pl-12 pr-4 py-2.5 backdrop-blur">
               <div className="text-sm">
                 <span className="uppercase tracking-[0.2em] text-[10px] text-muted-foreground">Direct message</span>
                 <span className="mx-2 text-xs text-muted-foreground">•</span>
@@ -459,8 +442,8 @@ export function ThreadsPage(): JSX.Element {
               </div>
             </div>
 
-            <div className="relative flex min-h-0 flex-1 flex-col gap-4 px-4 py-4">
-              <ThreadMessageList
+            <div className="thread-body relative flex min-h-0 flex-1 flex-col">
+              <ThreadMessageList canWrite={canWrite}
                 messages={messages}
                 loadingMessages={loadingMessages}
                 loadingOlder={loadingOlder}
@@ -472,10 +455,6 @@ export function ThreadsPage(): JSX.Element {
                 onToggleSelection={toggleMessageSelection}
                 replySeenCounts={replySeenCounts}
                 onScroll={handleMessageScroll}
-                hoveredMessageId={hoveredMessageId}
-                setHoveredMessageId={setHoveredMessageId}
-                reactionPickerMessageId={reactionPickerMessageId}
-                setReactionPickerMessageId={setReactionPickerMessageId}
                 reactionDetailsOpenId={reactionDetailsOpenId}
                 reactionDetailsByMessageId={reactionDetailsByMessageId}
                 reactionDetailsLoadingId={reactionDetailsLoadingId}
@@ -485,8 +464,6 @@ export function ThreadsPage(): JSX.Element {
                 editingDraft={editingDraft}
                 setEditingDraft={setEditingDraft}
                 editingError={editingError}
-                deleteMenuMessageId={deleteMenuMessageId}
-                setDeleteMenuMessageId={setDeleteMenuMessageId}
                 setDeleteConfirm={setDeleteConfirm}
                 voiceUrls={voiceUrls}
                 attachmentPreviewUrls={attachmentPreviewUrls}
@@ -555,7 +532,7 @@ export function ThreadsPage(): JSX.Element {
                 onPickAttachments={handlePickAttachments}
                 sendError={sendError}
                 recording={recording}
-                recordingDuration={recordingDuration}
+                recordingStream={recordingStream} recordingDuration={recordingDuration}
                 onCancelRecording={cancelRecording}
                 onStopRecording={stopRecording}
                 onStartRecording={startRecording}
@@ -566,18 +543,28 @@ export function ThreadsPage(): JSX.Element {
           </div>
         )}
 
-        {isChannel && activeTab === "channels" && (
+        {!canRead && <p role="status" className="m-auto text-fs-muted">
+          {memberError ? "Could not verify channel access." : checked ? "Channel access changed." : "Checking channel access…"}
+          {memberError && <button type="button" className="ml-2 rounded-md border border-fs-divider p-2" onClick={retryMembers}>Retry</button>}
+        </p>}
+        {canRead && isChannel && activeTab === "channels" && (
           <div className="flex min-h-0 flex-1 flex-col">
-            <div className="sticky top-0 z-0 flex flex-wrap items-center justify-between gap-3 border-b border-border/60 bg-card/95 pl-12 pr-4 py-2.5 backdrop-blur">
+            <div className="thread-heading sticky top-0 z-0 flex flex-wrap items-center justify-between gap-3 border-b border-border/60 bg-card/95 pl-12 pr-4 py-2.5 backdrop-blur">
               <div className="text-sm">
                 <span className="uppercase tracking-[0.2em] text-[10px] text-muted-foreground">Channel</span>
                 <span className="mx-2 text-xs text-muted-foreground">•</span>
                 <button
                   type="button"
-                  onClick={() => setShowChannelSettings((prev) => !prev)}
+                  aria-expanded={showChannelSettings}
+                  onClick={() => setSearchParams(previous => {
+                    const next = new URLSearchParams(previous);
+                    if (showChannelSettings) next.delete("view");
+                    else next.set("view","manage");
+                    return next;
+                  })}
                   className="font-semibold text-foreground transition hover:text-primary"
                 >
-                  #{activeConversation.name}
+                  #{activeConversation.name} <Settings2 size={15} className="inline" /> {showChannelSettings && "Back to messages"}
                 </button>
               </div>
               <div className="flex flex-wrap items-center gap-3">
@@ -620,7 +607,7 @@ export function ThreadsPage(): JSX.Element {
 
             {showChannelSettings ? (
               <div className="flex min-h-0 flex-1 flex-col border-b border-border/60 bg-card/90">
-                <div className="flex-1 overflow-y-auto px-4 py-4 text-xs">
+                <div className="channel-admin flex-1 overflow-y-auto px-4 py-4 text-sm">
                   <div className="rounded-xl border border-border/60 bg-background/70 p-4">
                     <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-muted-foreground">Channel details</p>
                     {canEditChannel ? (
@@ -672,12 +659,7 @@ export function ThreadsPage(): JSX.Element {
                           const overridesByPermission = new Map(
                             member.overrides.map((override) => [override.permission, override.access])
                           );
-                          const resolveChecked = (permission: ChannelPermissionKey, fallback: boolean) => {
-                            const override = overridesByPermission.get(permission);
-                            if (override === "allow") return true;
-                            if (override === "deny") return false;
-                            return fallback;
-                          };
+
                           const permissionOptions: {
                             key: ChannelPermissionKey;
                             label: string;
@@ -692,13 +674,14 @@ export function ThreadsPage(): JSX.Element {
                             { key: "channel_delete", label: "Delete channel", fallback: member.effectivePermissions.channel_delete }
                           ];
                           const showOverrideControls = canManageChannelOverrides;
-                          const showRemove = canRemoveChannelMembers;
+                          const showRemove = canRemoveChannelMembers && member.user.id !== user?.id && member.user.id !== activeConversation.createdById;
                           const presenceStatus = presenceByUserId.get(member.user.id) ?? "offline";
                           const lastSeenAt = lastSeenByUserId[member.user.id];
                           const isSelf = member.user.id === user?.id;
                           return (
                             <div
                               key={member.user.id}
+                              data-permissions-root={member.user.id}
                               className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/60 bg-background/70 px-3 py-2"
                             >
                               <div className="flex items-center gap-3">
@@ -723,57 +706,10 @@ export function ThreadsPage(): JSX.Element {
                               </div>
                               <div className="flex flex-wrap items-center gap-2">
                                 {showOverrideControls ? (
-                                  <div
-                                    className="relative"
-                                    data-permissions-root={member.user.id}
-                                  >
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        setPermissionsOpenFor((prev) => (prev === member.user.id ? null : member.user.id))
-                                      }
-                                      className="rounded-full border border-border/60 px-2 py-1 text-[11px] text-muted-foreground transition hover:border-primary/40 hover:text-primary"
-                                    >
-                                      Permissions
-                                    </button>
-                                    {permissionsOpenFor === member.user.id && (
-                                      <div className="absolute right-0 top-full z-30 mt-2 w-48 rounded-lg border border-border/70 bg-card/95 p-2 text-[11px] shadow-lg backdrop-blur">
-                                        <div className="space-y-2">
-                                          {permissionOptions.map((option) => {
-                                            const overrideAccess = overridesByPermission.get(option.key);
-                                            const checked = resolveChecked(option.key, option.fallback);
-                                            return (
-                                              <div
-                                                key={option.key}
-                                                className="flex items-center justify-between gap-2 rounded-md px-2 py-1 text-[11px] text-muted-foreground hover:bg-muted/60"
-                                              >
-                                                <label className="flex flex-1 items-center justify-between gap-2">
-                                                  <span>{option.label}</span>
-                                                  <input
-                                                    type="checkbox"
-                                                    className="h-3 w-3 accent-primary"
-                                                    checked={checked}
-                                                    onChange={(event) =>
-                                                      handleToggleChannelOverride(member.user.id, option.key, event.target.checked)
-                                                    }
-                                                  />
-                                                </label>
-                                                {overrideAccess && (
-                                                  <button
-                                                    type="button"
-                                                    onClick={() => handleClearChannelOverride(member.user.id, option.key)}
-                                                    className="rounded-full border border-border/60 px-2 py-0.5 text-[10px] text-muted-foreground transition hover:border-primary/40 hover:text-primary"
-                                                  >
-                                                    Clear
-                                                  </button>
-                                                )}
-                                              </div>
-                                            );
-                                          })}
-                                        </div>
-                                      </div>
-                                    )}
-                                  </div>
+                                  <Button material variant="secondary" type="button" aria-expanded={permissionsOpenFor === member.user.id}
+                                    onClick={() => setPermissionsOpenFor(prev => prev === member.user.id ? null : member.user.id)}>
+                                    Permissions
+                                  </Button>
                                 ) : (
                                   <div className="text-[11px] text-muted-foreground">
                                     <span className="font-semibold text-foreground">
@@ -788,13 +724,19 @@ export function ThreadsPage(): JSX.Element {
                                 {showRemove && (
                                   <button
                                     type="button"
-                                    onClick={() => handleRemoveChannelMember(member.user.id)}
+                              onClick={() => setRemoving({id:member.user.id, name:member.user.displayName ?? member.user.name})}
                                     className="rounded-full border border-border/60 px-2 py-1 text-[11px] text-muted-foreground transition hover:border-rose-400/60 hover:text-rose-500"
                                   >
                                     Remove
                                   </button>
                                 )}
                               </div>
+                              {showOverrideControls && permissionsOpenFor === member.user.id && (
+                                <PermissionFields<ChannelPermissionKey> name={member.user.name} options={permissionOptions} overrides={overridesByPermission}
+                                  onChange={(permission, access) => access === "none"
+                                    ? handleClearChannelOverride(member.user.id, permission)
+                                    : handleToggleChannelOverride(member.user.id, permission, access === "allow")} />
+                              )}
                             </div>
                           );
                         })}
@@ -909,8 +851,8 @@ export function ThreadsPage(): JSX.Element {
                 </div>
               </div>
             ) : (
-              <div className="relative flex min-h-0 flex-1 flex-col gap-4 px-4 py-4">
-                <ThreadMessageList
+              <div className="thread-body relative flex min-h-0 flex-1 flex-col">
+                <ThreadMessageList canWrite={canWrite}
                   messages={messages}
                   loadingMessages={loadingMessages}
                   loadingOlder={loadingOlder}
@@ -922,10 +864,6 @@ export function ThreadsPage(): JSX.Element {
                   onToggleSelection={toggleMessageSelection}
                   replySeenCounts={replySeenCounts}
                   onScroll={handleMessageScroll}
-                  hoveredMessageId={hoveredMessageId}
-                  setHoveredMessageId={setHoveredMessageId}
-                  reactionPickerMessageId={reactionPickerMessageId}
-                  setReactionPickerMessageId={setReactionPickerMessageId}
                   reactionDetailsOpenId={reactionDetailsOpenId}
                   reactionDetailsByMessageId={reactionDetailsByMessageId}
                   reactionDetailsLoadingId={reactionDetailsLoadingId}
@@ -935,8 +873,6 @@ export function ThreadsPage(): JSX.Element {
                   editingDraft={editingDraft}
                   setEditingDraft={setEditingDraft}
                   editingError={editingError}
-                  deleteMenuMessageId={deleteMenuMessageId}
-                  setDeleteMenuMessageId={setDeleteMenuMessageId}
                   setDeleteConfirm={setDeleteConfirm}
                   voiceUrls={voiceUrls}
                   attachmentPreviewUrls={attachmentPreviewUrls}
@@ -992,7 +928,7 @@ export function ThreadsPage(): JSX.Element {
                   </div>
                 )}
 
-                <ThreadComposer
+                {canWrite ? <ThreadComposer
                   inlineReplyTarget={inlineReplyTarget}
                   onCancelInlineReply={() => setInlineReplyTarget(null)}
                   messageDraft={messageDraft}
@@ -1006,19 +942,25 @@ export function ThreadsPage(): JSX.Element {
                   onPickAttachments={handlePickAttachments}
                   sendError={sendError}
                   recording={recording}
-                  recordingDuration={recordingDuration}
+                  recordingStream={recordingStream} recordingDuration={recordingDuration}
                   onCancelRecording={cancelRecording}
                   onStopRecording={stopRecording}
                   onStartRecording={startRecording}
                   sending={sending}
                   onSendMessage={handleSendMessage}
-                />
+                /> : <p className="p-3 text-center text-sm text-fs-muted">This channel is read-only.</p>}
               </div>
             )}
           </div>
         )}
 
-        <ConfirmDialog
+        <ConfirmDialog open={!!removing} title="Remove member" confirmLabel="Remove" initialFocus="cancel"
+          description={"Remove " + removing?.name + " from #" + (activeConversation?.type === "channel" ? activeConversation.name : "") + "?"}
+          onCancel={()=>setRemoving(null)} onConfirm={()=>{
+            if (removing && canRemoveChannelMembers) void handleRemoveChannelMember(removing.id);
+            setRemoving(null);
+          }}/>
+        <ConfirmDialog overlayClassName="z-[95]" initialFocus="cancel"
           open={bulkDeleteOpen}
           title="Delete selected messages?"
           description="This will hide the selected messages only for you."
@@ -1027,7 +969,7 @@ export function ThreadsPage(): JSX.Element {
           onConfirm={() => void handleBulkDeleteMessages()}
           onCancel={() => setBulkDeleteOpen(false)}
         />
-        <ConfirmDialog
+        <ConfirmDialog overlayClassName="z-[95]" initialFocus="cancel"
           open={Boolean(deleteConfirm)}
           title={deleteConfirm?.scope === "all" ? "Delete for everyone?" : "Delete for you?"}
           description={
@@ -1049,7 +991,7 @@ export function ThreadsPage(): JSX.Element {
           onCancel={() => setDeleteConfirm(null)}
         />
 
-        <ConfirmDialog
+        <ConfirmDialog overlayClassName="z-[95]" initialFocus="cancel"
           open={Boolean(replyDeleteConfirm)}
           title={replyDeleteConfirm?.scope === "all" ? "Delete reply for everyone?" : "Delete reply for you?"}
           description={
@@ -1072,10 +1014,10 @@ export function ThreadsPage(): JSX.Element {
         />
 
 
-        <ConfirmDialog
+        <ConfirmDialog overlayClassName="z-[95]" initialFocus="cancel"
           open={leaveConfirmOpen}
           title="Leave channel?"
-          description="You will lose access to this channel until someone adds you back."
+          description={`Leave #${activeConversation?.type === "channel" ? activeConversation.name : ""}? A member will need to add you back.`}
           confirmLabel="Leave channel"
           confirmClassName="bg-rose-500/90 text-white hover:bg-rose-500"
           onConfirm={() => {
@@ -1086,10 +1028,10 @@ export function ThreadsPage(): JSX.Element {
         />
 
         
-        <ConfirmDialog
+        <ConfirmDialog overlayClassName="z-[95]" initialFocus="cancel"
           open={deleteChannelConfirmOpen}
           title="Delete channel?"
-          description="This will permanently remove the channel for everyone."
+          description={`Permanently remove #${activeConversation?.type === "channel" ? activeConversation.name : ""} and its history for everyone?`}
           confirmLabel="Delete channel"
           confirmClassName="bg-rose-500/90 text-white hover:bg-rose-500"
           onConfirm={() => {
@@ -1100,14 +1042,14 @@ export function ThreadsPage(): JSX.Element {
         />
 
         <ThreadMediaPreviews
-          videoPreview={videoPreview}
-          imagePreview={imagePreview}
+          videoPreview={canRead ? videoPreview : null}
+          imagePreview={canRead ? imagePreview : null}
           onCloseVideo={() => setVideoPreview(null)}
           onCloseImage={() => setImagePreview(null)}
         />
 
         <ThreadsForwardModal
-          open={forwardOpen}
+          open={canRead && forwardOpen}
           forwardTarget={forwardTarget}
           forwardSearch={forwardSearch}
           onForwardSearchChange={setForwardSearch}
@@ -1121,7 +1063,7 @@ export function ThreadsPage(): JSX.Element {
         />
 
         <ThreadsReplyDrawer
-          open={showReplyPanel}
+          open={showReplyPanel && canRead} canWrite={canWrite} sendingReply={sendingReply}
           replyOpen={replyOpen}
           replyTarget={replyTarget}
           replyPreviewExpanded={replyPreviewExpanded}
@@ -1141,10 +1083,6 @@ export function ThreadsPage(): JSX.Element {
           attachmentPreviewUrls={attachmentPreviewUrls}
           onSetImagePreview={setImagePreview}
           onSetVideoPreview={setVideoPreview}
-          hoveredReplyId={hoveredReplyId}
-          setHoveredReplyId={setHoveredReplyId}
-          reactionPickerReplyId={reactionPickerReplyId}
-          setReactionPickerReplyId={setReactionPickerReplyId}
           replyReactionDetailsOpenId={replyReactionDetailsOpenId}
           replyReactionDetailsByReplyId={replyReactionDetailsByReplyId}
           replyReactionDetailsLoadingId={replyReactionDetailsLoadingId}
@@ -1173,7 +1111,7 @@ export function ThreadsPage(): JSX.Element {
           onReplyAttachmentChange={handleReplyAttachmentChange}
           onReplyRemoveAttachment={handleReplyRemoveAttachment}
           replyRecording={replyRecording}
-          replyRecordingDuration={replyRecordingDuration}
+          replyRecordingStream={replyRecordingStream} replyRecordingDuration={replyRecordingDuration}
           onReplyStartRecording={startReplyRecording}
           onReplyStopRecording={stopReplyRecording}
           onReplyCancelRecording={cancelReplyRecording}
@@ -1187,52 +1125,3 @@ export function ThreadsPage(): JSX.Element {
     </div>
   );
 }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
