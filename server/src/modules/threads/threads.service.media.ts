@@ -62,6 +62,15 @@ export async function createThreadAttachments(
     throw new ApiError(400, "No attachments provided");
   }
 
+  const created = await saveThreadAttachments(db, message.conversationId, messageId, files);
+  emitThreadEvent(message.conversationId, "threads:message:edit", { conversationId: message.conversationId });
+  return created;
+}
+
+export async function saveThreadAttachments(
+  store: Pick<typeof db, "insert">, conversationId: string, messageId: string,
+  files: Express.Multer.File[], paths?: string[]
+) {
   const now = new Date();
   const created: ThreadAttachment[] = [];
 
@@ -70,13 +79,14 @@ export async function createThreadAttachments(
     const originalName = path.basename(file.originalname || "attachment");
     const extension = path.extname(originalName);
     const storedName = `${attachmentId}${extension}`;
-    const storagePath = buildThreadAttachmentStoragePath(message.conversationId, messageId, storedName);
+    const storagePath = buildThreadAttachmentStoragePath(conversationId, messageId, storedName);
     const absolutePath = resolveThreadAttachmentPath(storagePath);
 
     await ensureThreadAttachmentDirectory(absolutePath);
+    paths?.push(absolutePath);
     await fs.writeFile(absolutePath, file.buffer);
 
-    await db.insert(threadAttachments)
+    await store.insert(threadAttachments)
       .values({
         id: attachmentId,
         messageId,
@@ -98,7 +108,6 @@ export async function createThreadAttachments(
     });
   }
 
-  emitThreadEvent(message.conversationId, "threads:message:edit", { conversationId: message.conversationId });
   return created;
 }
 
@@ -153,18 +162,28 @@ export async function createThreadVoiceNote(
     throw new ApiError(400, "Voice note already exists for this message");
   }
 
+  const summary = await saveThreadVoiceNote(db, message.conversationId, messageId, file, durationSec);
+  emitThreadEvent(message.conversationId, "threads:message:edit", { conversationId: message.conversationId });
+  return summary;
+}
+
+export async function saveThreadVoiceNote(
+  store: Pick<typeof db, "insert">, conversationId: string, messageId: string,
+  file: Express.Multer.File, durationSec: number, paths?: string[]
+) {
   const voiceNoteId = crypto.randomUUID();
   const extension = getVoiceNoteExtension(file);
-  const storagePath = buildThreadVoiceNoteStoragePath(message.conversationId, messageId, voiceNoteId, extension);
+  const storagePath = buildThreadVoiceNoteStoragePath(conversationId, messageId, voiceNoteId, extension);
   const absolutePath = resolveThreadVoiceNotePath(storagePath);
 
   await ensureThreadVoiceNoteDirectory(absolutePath);
+  paths?.push(absolutePath);
   await fs.writeFile(absolutePath, file.buffer);
 
   const now = new Date();
   const normalizedDuration = Number.isFinite(durationSec) ? Math.max(0, Math.round(durationSec)) : 0;
 
-  await db.insert(threadVoiceNotes)
+  await store.insert(threadVoiceNotes)
     .values({
       id: voiceNoteId,
       messageId,
@@ -180,7 +199,6 @@ export async function createThreadVoiceNote(
     durationSec: normalizedDuration,
     createdAt: now
   };
-  emitThreadEvent(message.conversationId, "threads:message:edit", { conversationId: message.conversationId });
   return summary;
 }
 
@@ -227,6 +245,16 @@ export async function createThreadReplyAttachments(
     throw new ApiError(400, "No attachments provided");
   }
 
+  const created = await saveThreadReplyAttachments(db, parent.conversationId, replyId, files);
+  emitThreadEvent(parent.conversationId, "threads:message:edit", { conversationId: parent.conversationId });
+  emitThreadEvent(parent.conversationId, "threads:reply:edit", { conversationId: parent.conversationId });
+  return created;
+}
+
+export async function saveThreadReplyAttachments(
+  store: Pick<typeof db, "insert">, conversationId: string, replyId: string,
+  files: Express.Multer.File[], paths?: string[]
+) {
   const now = new Date();
   const created: ThreadReplyAttachment[] = [];
 
@@ -235,13 +263,14 @@ export async function createThreadReplyAttachments(
     const originalName = path.basename(file.originalname || "attachment");
     const extension = path.extname(originalName);
     const storedName = `${attachmentId}${extension}`;
-    const storagePath = buildThreadReplyAttachmentStoragePath(parent.conversationId, replyId, storedName);
+    const storagePath = buildThreadReplyAttachmentStoragePath(conversationId, replyId, storedName);
     const absolutePath = resolveThreadReplyAttachmentPath(storagePath);
 
     await ensureThreadReplyAttachmentDirectory(absolutePath);
+    paths?.push(absolutePath);
     await fs.writeFile(absolutePath, file.buffer);
 
-    await db.insert(threadReplyAttachments)
+    await store.insert(threadReplyAttachments)
       .values({
         id: attachmentId,
         replyId,
@@ -263,8 +292,6 @@ export async function createThreadReplyAttachments(
     });
   }
 
-  emitThreadEvent(parent.conversationId, "threads:message:edit", { conversationId: parent.conversationId });
-  emitThreadEvent(parent.conversationId, "threads:reply:edit", { conversationId: parent.conversationId });
   return created;
 }
 
@@ -327,18 +354,28 @@ export async function createThreadReplyVoiceNote(
     throw new ApiError(400, "Voice note already exists for this reply");
   }
 
+  const summary = await saveThreadReplyVoiceNote(db, parent.conversationId, replyId, file, durationSec);
+  emitThreadEvent(parent.conversationId, "threads:reply:edit", { conversationId: parent.conversationId });
+  return summary;
+}
+
+export async function saveThreadReplyVoiceNote(
+  store: Pick<typeof db, "insert">, conversationId: string, replyId: string,
+  file: Express.Multer.File, durationSec: number, paths?: string[]
+) {
   const voiceNoteId = crypto.randomUUID();
   const extension = getVoiceNoteExtension(file);
-  const storagePath = buildThreadReplyVoiceNoteStoragePath(parent.conversationId, replyId, voiceNoteId, extension);
+  const storagePath = buildThreadReplyVoiceNoteStoragePath(conversationId, replyId, voiceNoteId, extension);
   const absolutePath = resolveThreadReplyVoiceNotePath(storagePath);
 
   await ensureThreadReplyVoiceNoteDirectory(absolutePath);
+  paths?.push(absolutePath);
   await fs.writeFile(absolutePath, file.buffer);
 
   const now = new Date();
   const normalizedDuration = Number.isFinite(durationSec) ? Math.max(0, Math.round(durationSec)) : 0;
 
-  await db.insert(threadReplyVoiceNotes)
+  await store.insert(threadReplyVoiceNotes)
     .values({
       id: voiceNoteId,
       replyId,
@@ -354,7 +391,6 @@ export async function createThreadReplyVoiceNote(
     durationSec: normalizedDuration,
     createdAt: now
   };
-  emitThreadEvent(parent.conversationId, "threads:reply:edit", { conversationId: parent.conversationId });
   return summary;
 }
 

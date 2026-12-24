@@ -181,21 +181,21 @@ export function DueReminderToasts({
   };
 
   return (
-    <div className="fixed bottom-4 right-4 z-[60] w-[min(92vw,26rem)] space-y-2">
+    <div role="region" aria-label="Due reminders" className="fixed bottom-[max(0.75rem,env(safe-area-inset-bottom))] right-3 z-[60] max-h-[45dvh] w-[min(calc(100vw-1.5rem),26rem)] space-y-2 overflow-y-auto overscroll-contain rounded-xl text-fs-ink shadow-lg">
       {activeItems.length > 1 && (
-        <div className="flex justify-between items-center bg-white/80 dark:bg-slate-950/80 border border-amber-200/50 dark:border-amber-200/20 backdrop-blur-xl rounded-lg p-2.5 px-3 text-xs shadow-lg transition-all duration-300 animate-in fade-in slide-in-from-bottom-2">
+        <div data-fs-surface="floating" className="sticky top-0 z-10 flex items-center justify-between rounded-xl border border-fs-divider px-3 py-2 text-xs">
           <span className="font-semibold text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
             <span className="relative flex h-2 w-2">
-              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-amber-400 opacity-75"></span>
+
               <span className="relative inline-flex rounded-full h-2 w-2 bg-amber-500"></span>
             </span>
             {activeItems.length} active reminders
           </span>
-          <Button
+          <Button material
             type="button"
             variant="ghost"
             onClick={dismissAll}
-            className="h-7 text-xs px-2.5 bg-amber-500/10 hover:bg-amber-500/20 text-amber-700 dark:text-amber-300 dark:hover:bg-amber-400/20 font-semibold rounded-md transition-all duration-200 flex items-center gap-1 border border-amber-500/20"
+            className="gap-1 text-xs"
           >
             <CheckCheck className="h-3.5 w-3.5" />
             Dismiss all
@@ -220,7 +220,7 @@ export function DueReminderToasts({
         return (
           <div
             key={`${item.id}:${item.assignee.id}:${phase}`}
-            className="rounded-lg border border-amber-200/70 bg-white/85 p-3 text-slate-900 shadow-[0_18px_50px_rgba(15,23,42,0.25)] backdrop-blur-xl dark:border-amber-200/30 dark:bg-slate-950/85 dark:text-white"
+            data-fs-surface="floating" className="break-words rounded-xl border border-fs-divider p-3"
           >
             <div className="flex items-start gap-3">
               <div className="mt-0.5 rounded-full bg-amber-400/20 p-2 text-amber-700 dark:text-amber-200">
@@ -238,11 +238,11 @@ export function DueReminderToasts({
                   {item.boardName} / {item.listName} / {dueLabel}
                 </p>
                 <div className="mt-3 flex flex-wrap items-center gap-2">
-                  <Link to={`/boards/${item.boardId}#card-${item.id}`}>
-                    <Button size="sm" variant="secondary">Open card</Button>
+                  <Link className="inline-flex min-h-10 items-center rounded-lg bg-fs-action px-3 text-sm font-medium text-fs-on-action" to={`/boards/${item.boardId}#card-${item.id}`}>
+                    Open card
                   </Link>
                   {canUseBrowserNotifications() && Notification.permission === "default" && (
-                    <Button
+                    <Button material
                       type="button"
                       size="sm"
                       variant="secondary"
@@ -253,7 +253,7 @@ export function DueReminderToasts({
                       Enable browser reminders
                     </Button>
                   )}
-                  <Button
+                  <Button material
                     type="button"
                     size="sm"
                     variant="ghost"
@@ -265,7 +265,7 @@ export function DueReminderToasts({
               </div>
               <button
                 type="button"
-                className="rounded-full p-1 text-slate-500 hover:bg-black/5 hover:text-slate-900 dark:text-white/60 dark:hover:bg-white/10 dark:hover:text-white"
+                className="rounded-full p-2.5 text-slate-500 hover:bg-black/5 hover:text-slate-900 dark:text-white/60 dark:hover:bg-white/10 dark:hover:text-white"
                 onClick={() => dismiss(item, phase)}
                 aria-label="Dismiss reminder"
               >

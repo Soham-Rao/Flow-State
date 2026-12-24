@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { createThreadMessage, createThreadReply } from "@/lib/threads-api";
 
 import {
   __setMaintenanceRedirectHandlerForTests,
@@ -24,6 +25,26 @@ describe("api client cache", () => {
     useAppFeedbackStore.getState().clearDialog();
     __setMaintenanceRedirectHandlerForTests(null);
     vi.restoreAllMocks();
+  });
+
+  it("posts each media item once with its workspace and a browser-generated boundary", async () => {
+    setSessionToken("fixture");
+    setActiveWorkspaceId("workspace-one");
+    const fetchMock = vi.spyOn(globalThis,"fetch").mockResolvedValue({
+      ok:true, json:async () => ({success:true,data:{id:"saved"}})
+    } as Response);
+    const file = new File(["sample"], "sample.txt");
+    await createThreadMessage("conversation", {body:""}, {files:[file]});
+    await createThreadReply("parent", {body:""}, {voice:new Blob(["fixture"], {type:"audio/webm"}),durationSec:5});
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    for (const [index, [, init]] of fetchMock.mock.calls.entries()) {
+      const headers = new Headers(init?.headers);
+      expect(headers.get("X-Workspace-Id")).toBe("workspace-one");
+      expect(headers.has("Content-Type")).toBe(false);
+      const body = init?.body as FormData;
+      expect(body.get(index ? "voice" : "files")).toBeInstanceOf(Blob);
+      expect(JSON.parse(String(body.get("payload")))).toEqual({body:""});
+    }
   });
 
   it("reuses short-lived GET responses from memory cache", async () => {

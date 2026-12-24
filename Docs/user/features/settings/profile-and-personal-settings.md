@@ -55,13 +55,9 @@ These are profile-level personal details. They are not the same as workspace per
 
 ## Saving and unsaved changes
 
-The profile page may show:
+Type your date of birth as `YYYY-MM-DD` or select **Choose date**. To remove it, use **Clear** and then **Save profile**. An incomplete or impossible date needs correction before saving.
 
-- unsaved changes
-- saving state
-- saved confirmation
-
-Do not assume that typing is the same as saving. Wait for the save action and confirmation when you change profile details.
+Select **Save profile** to update your account. If the save fails, correct the error and retry with your edits still in place. **Discard changes** restores the last saved profile.
 
 ## Hover cards and identity
 

@@ -13,49 +13,17 @@ Depending on your permissions, these areas may include:
 - appearance preferences
 - thread badge or counter behavior
 
-## Personal controls that can still appear on the general page
+## Personal controls on General
 
-The general settings page is not only for admins. It may also include personal client preferences such as:
+Choose **Light**, **Dark** or **System**, then a font and spacing. **Save appearance** stores those choices in this browser. **Discard changes** restores your saved choices. System follows your device theme.
 
-- theme selection
-- font selection
-- spacing selection
-- thread counter or badge mode
+Thread counters and due-date email reminders apply immediately. Counters can show every new message, mentions only or no badges.
 
-This can feel slightly surprising at first because the same page may mix:
+### Calendar feeds
 
-- personal experience settings
-- shared workspace administration
+Copy the personal link into a calendar app that supports subscriptions. A separate manager feed appears if your permissions allow it. If copying fails, use **Reveal**, copy the link manually and select **Hide**. Treat each link as private.
 
-So always read the section title before assuming a change affects everyone.
-
-### Theme
-
-Theme options commonly include:
-
-- light
-- dark
-- system
-
-These change how the interface looks for you.
-
-### Typography
-
-Typography settings change the reading style of the client. They affect the font family, not the underlying data.
-
-### Spacing
-
-Spacing controls change how dense or airy the interface feels. Some users prefer more information on screen at once, while others prefer more visual breathing room.
-
-### Thread counters
-
-Thread badge settings can usually control whether the app surfaces:
-
-- all unread thread counts
-- mention-only counts
-- no badges at all
-
-This is a visibility preference, not a permission.
+**Regenerate** asks for confirmation. Replacing a link invalidates the old subscription address. Update your calendar app with the replacement.
 
 ## Why this area deserves caution
 

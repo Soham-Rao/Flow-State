@@ -1,6 +1,6 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { MemoryRouter, Route, Routes } from "react-router-dom";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { Link, MemoryRouter, Route, Routes } from "react-router-dom";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { BoardDetailPage } from "@/pages/boards/board-detail-page";
 import type { BoardCard, BoardComment, BoardDetail, BoardLabel, BoardList, BoardMember } from "@/types/board";
@@ -389,15 +389,14 @@ describe("BoardDetailPage cards", () => {
     const list = await screen.findByTestId("list-list-1");
     const listScope = within(list);
 
+    fireEvent.click(listScope.getByText("Add card"));
     fireEvent.change(listScope.getByPlaceholderText("New card title"), {
       target: { value: "New card from form" }
     });
     fireEvent.change(listScope.getByLabelText("Card due date"), {
       target: { value: "2026-03-20T10:00" }
     });
-    fireEvent.change(listScope.getByLabelText("Card assignee"), {
-      target: { value: "user-1" }
-    });
+    expect(listScope.getByRole("combobox", { name: "Card assignee" }).textContent).toContain("Jane Doe");
     fireEvent.click(listScope.getByRole("button", { name: "Add Card" }));
 
     await waitFor(() => {
@@ -560,5 +559,207 @@ describe("BoardDetailPage comments and archive", () => {
 
     expect(await screen.findByRole("heading", { name: "Archived lists" })).toBeInTheDocument();
     expect(getArchivedListsMock).toHaveBeenCalledWith("board-1");
+  });
+});
+
+describe("board editing boundaries", () => {
+  afterEach(() => { vi.useRealTimers(); });
+  const advance = (ms = 750) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+  const change = (field: HTMLElement, value: string) => fireEvent.change(field, {target:{value}});
+
+  it("retains a pending edit across close and reopen without patching unrelated fields",async()=>{
+    renderBoardPage();
+    const original = await screen.findByText("Initial card");
+    fireEvent.click(original);
+    vi.useFakeTimers();
+    change(screen.getByPlaceholderText("Card title"), "Final");
+    fireEvent.click(screen.getByText("Close"));
+    fireEvent.click(original);
+    expect(screen.getByPlaceholderText("Card title")).toHaveValue("Final");
+    await advance(749);
+    expect(updateCardMock).not.toHaveBeenCalled();
+    await advance(1);
+    expect(updateCardMock).toHaveBeenCalledWith("card-1",{title:"Final"});
+  });
+
+  it("keeps typing during a slow save and sends the last revision after it settles",async()=>{
+    let resolve!: (value: BoardCard)=>void;
+    updateCardMock.mockReturnValueOnce(new Promise(done=>{resolve=done;}));
+    renderBoardPage();
+    fireEvent.click(await screen.findByText("Initial card"));
+    vi.useFakeTimers();
+    const input = screen.getByPlaceholderText("Card title");
+    change(input,"First");
+    await advance();
+    change(input,"Latest");
+    await advance();
+    expect(updateCardMock).toHaveBeenCalledTimes(1);
+    updateCardMock.mockResolvedValueOnce({...baseCard,title:"Latest"});
+    await act(async()=>resolve({...baseCard,title:"First"}));
+    expect(input).toHaveValue("Latest");
+    expect(updateCardMock).toHaveBeenLastCalledWith("card-1",{title:"Latest"});
+  });
+
+  it("keeps a failed draft visible and never claims it was saved",async()=>{
+    updateCardMock.mockRejectedValueOnce(new Error("Refused"));
+    renderBoardPage();
+    fireEvent.click(await screen.findByText("Initial card"));
+    vi.useFakeTimers();
+    change(screen.getByPlaceholderText("Card title"),"Retry me");
+    await advance();
+    expect(screen.getByText("Unsaved")).toBeInTheDocument();
+    fireEvent.click(screen.getByText("Close"));
+    fireEvent.click(screen.getByText("Cancel"));
+    expect(screen.getByPlaceholderText("Card title")).toHaveValue("Retry me");
+  });
+
+  it("serializes the same local deadline in quick-add and the editor",async()=>{
+    renderBoardPage();
+    const list=within(await screen.findByTestId("list-list-1"));
+    fireEvent.click(list.getByText("Add card"));
+    change(list.getByPlaceholderText("New card title"),"Due");
+    change(list.getByLabelText("Card due date"),"2028-02-29 09:45");
+    fireEvent.click(list.getByRole("button",{name:"Add Card"}));
+    await waitFor(()=>expect(createCardMock).toHaveBeenCalled());
+    fireEvent.click(list.getByText("Initial card"));
+    vi.useFakeTimers();
+    change(screen.getByLabelText("Due date"),"2028-02-29 09:45");
+    await advance();
+    expect(updateCardMock).toHaveBeenCalledWith("card-1",{dueDate:createCardMock.mock.calls[0][1].dueDate});
+    fireEvent.click(screen.getByLabelText("Clear Due date"));
+    await advance();
+    expect(updateCardMock).toHaveBeenLastCalledWith("card-1",{dueDate:null});
+  });
+
+  it("saves a list loaded from the server on Enter",async()=>{
+    renderBoardPage();
+    const list=within(await screen.findByTestId("list-list-1"));
+    fireEvent.click(list.getByTitle("Edit list name"));
+    const field=list.getByLabelText("Edit list name");
+    change(field,"In review");
+    fireEvent.keyDown(field,{key:"Enter"});
+    await waitFor(()=>expect(updateListMock).toHaveBeenCalledWith("list-1",{name:"In review"}));
+  });
+
+  it("keeps a late rejection on the original card when another editor is open",async()=>{
+    const board=cloneBoard();
+    board.lists[0].cards.push({...baseCard,id:"second",title:"Second card",position:1});
+    getBoardByIdMock.mockResolvedValue(board);
+    let reject!: (reason:Error)=>void;
+    updateCardMock.mockReturnValueOnce(new Promise((_,fail)=>{reject=fail;}));
+    renderBoardPage();
+    fireEvent.click(await screen.findByText("Initial card"));
+    vi.useFakeTimers();
+    change(screen.getByPlaceholderText("Card title"),"First draft");
+    await advance();
+    fireEvent.click(screen.getByText("Close"));
+    fireEvent.click(screen.getByText("Second card"));
+    await act(async()=>reject(new Error("Refused")));
+    expect(screen.getByPlaceholderText("Card title")).toHaveValue("Second card");
+    expect(screen.queryByText("Unsaved")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByText("Close"));
+    fireEvent.click(screen.getByText("Initial card"));
+    expect(screen.getByPlaceholderText("Card title")).toHaveValue("First draft");
+    expect(screen.getByText("Unsaved")).toBeInTheDocument();
+  });
+
+  it("isolates board timers across a route change",async()=>{
+    const board=cloneBoard();
+    board.labels=[baseLabel];
+    getBoardByIdMock.mockImplementation(async id => id === "second" ? {...board,id,name:"Other board"} : board);
+    render(<MemoryRouter initialEntries={["/boards/board-1"]}>
+      <Link to="/boards/second">Switch</Link>
+      <Routes><Route path="/boards/:boardId" element={<BoardDetailPage/>}/></Routes>
+    </MemoryRouter>);
+    fireEvent.click(await screen.findByText("Show"));
+    vi.useFakeTimers();
+    change(screen.getByDisplayValue("Urgent label"),"Pending");
+    change(screen.getByLabelText("Board name"),"Pending rename");
+    fireEvent.click(screen.getByText("Switch"));
+    await advance(1500);
+    expect(getBoardByIdMock).toHaveBeenCalledWith("second");
+    expect(screen.getByText("Other board")).toBeInTheDocument();
+    expect(boardsApi.updateLabel).not.toHaveBeenCalled();
+    expect(updateBoardMock).not.toHaveBeenCalled();
+  });
+
+  it("serializes board revisions without overwriting the newer name",async()=>{
+    let resolve!: (value:BoardDetail)=>void;
+    updateBoardMock.mockReturnValueOnce(new Promise(done=>{resolve=done;}));
+    renderBoardPage();
+    fireEvent.click(await screen.findByText("Show"));
+    vi.useFakeTimers();
+    const name=screen.getByLabelText("Board name");
+    change(name,"First");
+    await advance();
+    change(name,"Latest");
+    await advance();
+    expect(updateBoardMock).toHaveBeenCalledTimes(1);
+    await act(async()=>resolve({...baseBoard,name:"First"}));
+    expect(name).toHaveValue("Latest");
+    expect(updateBoardMock).toHaveBeenLastCalledWith("board-1",{name:"Latest"});
+  });
+
+  it("does not restore an earlier label revision after a late response",async()=>{
+    const board=cloneBoard();
+    board.labels=[baseLabel];
+    getBoardByIdMock.mockResolvedValue(board);
+    const update=vi.mocked(boardsApi.updateLabel);
+    let resolve!: (value:BoardLabel)=>void;
+    update.mockReturnValueOnce(new Promise(done=>{resolve=done;}));
+    update.mockResolvedValueOnce({...baseLabel,name:"Latest"});
+    renderBoardPage();
+    fireEvent.click(await screen.findByText("Show"));
+    vi.useFakeTimers();
+    const field=screen.getByDisplayValue("Urgent label");
+    change(field,"First");
+    await advance();
+    change(field,"Latest");
+    await act(async()=>resolve({...baseLabel,name:"First"}));
+    expect(field).toHaveValue("Latest");
+    await advance();
+    expect(update).toHaveBeenLastCalledWith("label-1",expect.objectContaining({name:"Latest"}));
+  });
+
+  it("does not submit a pending label rename after confirmed deletion",async()=>{
+    const board=cloneBoard();
+    board.labels=[baseLabel];
+    getBoardByIdMock.mockResolvedValue(board);
+    renderBoardPage();
+    fireEvent.click(await screen.findByText("Show"));
+    vi.useFakeTimers();
+    change(screen.getByDisplayValue("Urgent label"),"Pending");
+    fireEvent.click(screen.getByTitle("Delete label"));
+    fireEvent.click(screen.getByRole("button",{name:"Delete"}));
+    await advance();
+    expect(deleteLabelMock).toHaveBeenCalledWith("label-1");
+    expect(boardsApi.updateLabel).not.toHaveBeenCalled();
+  });
+
+  it("debounces separately per label and cancels outstanding timers on unmount",async()=>{
+    const board=cloneBoard();
+    board.labels=[baseLabel,{...baseLabel,id:"other",name:"Planning"}];
+    getBoardByIdMock.mockResolvedValue(board);
+    const update=vi.mocked(boardsApi.updateLabel);
+    update.mockImplementation(async(id,input)=>({...baseLabel,id,...input}));
+    const view=render(<MemoryRouter initialEntries={["/boards/board-1"]}><Routes>
+      <Route path="/boards/:boardId" element={<BoardDetailPage/>}/>
+    </Routes></MemoryRouter>);
+    fireEvent.click(await screen.findByText("Show"));
+    vi.useFakeTimers();
+    const a=screen.getByDisplayValue("Urgent label");
+    change(a,"Earlier");
+    change(screen.getByDisplayValue("Planning"),"Schedule");
+    change(a,"Final");
+    await advance();
+    expect(update).toHaveBeenCalledTimes(2);
+    expect(update).toHaveBeenCalledWith("label-1",expect.objectContaining({name:"Final"}));
+    expect(update).toHaveBeenCalledWith("other",expect.objectContaining({name:"Schedule"}));
+    change(a,"Cancelled");
+    change(screen.getByLabelText("Board name"),"Cancelled board");
+    view.unmount();
+    await advance();
+    expect(update).toHaveBeenCalledTimes(2);
+    expect(updateBoardMock).not.toHaveBeenCalled();
   });
 });

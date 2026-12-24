@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { revealTarget, revealWhenMounted } from "@/lib/reveal-target";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 
 import { listUnreadThreadMentions, markThreadMessageMentionsSeen, markThreadReplyMentionIdsSeen } from "@/lib/mentions-api";
@@ -130,6 +131,7 @@ export function useThreadsController() {
   const subscribeThreadEvents = useSocketStore((state) => state.subscribeThreadEvents);
 
   const activeChannel = activeConversation?.type === "channel" ? activeConversation : null;
+  const failedDetails = useRef("");
   const lastSavedChannelRef = useRef<{ id: string; name: string; description: string | null } | null>(null);
 
   const activeChannelMember = useMemo(() => {
@@ -137,8 +139,15 @@ export function useThreadsController() {
     return channelMembers.find((member) => member.user.id === user.id) ?? null;
   }, [activeChannel?.id, channelMembers, user?.id]);
 
-  const channelPermissions = activeChannelMember?.effectivePermissions;
+  const [checkedChannel, setCheckedChannel] = useState<string | null>(null);
+  const [memberError, setMemberError] = useState(false);
+  const [memberRefresh, setMemberRefresh] = useState(0);
+  const retryMembers = () => setMemberRefresh(n => n + 1);
+  const checked = checkedChannel === activeChannel?.id;
+  const channelPermissions = checked ? activeChannelMember?.effectivePermissions : undefined;
   const isChannelCreator = Boolean(activeChannel && activeChannel.createdById === user?.id);
+  const canWrite = !activeChannel || isChannelCreator || (checked && channelPermissions?.channel_write !== false);
+  const canRead = !activeChannel || isChannelCreator || (checked && channelPermissions?.channel_read !== false);
   const canEditChannel = Boolean(activeChannel && (isChannelCreator || channelPermissions?.channel_edit));
   const canAddChannelMembers = Boolean(activeChannel && (isChannelCreator || channelPermissions?.channel_members_add));
   const canRemoveChannelMembers = Boolean(activeChannel && (isChannelCreator || channelPermissions?.channel_members_remove));
@@ -173,10 +182,6 @@ export function useThreadsController() {
   const handledReplyMentionParamRef = useRef<string | null>(null);
   const latestFetchTokenRef = useRef(0);
   const latestFetchInFlightRef = useRef(false);
-  const [hoveredMessageId, setHoveredMessageId] = useState<string | null>(null);
-  const [hoveredReplyId, setHoveredReplyId] = useState<string | null>(null);
-  const [reactionPickerMessageId, setReactionPickerMessageId] = useState<string | null>(null);
-  const [reactionPickerReplyId, setReactionPickerReplyId] = useState<string | null>(null);
 
   const conversationByUserId = useMemo(() => {
     const map = new Map<string, DmConversationSummary>();
@@ -285,7 +290,7 @@ export function useThreadsController() {
     });
   };
 
-  const mergeLatestMessages = (latest: ThreadMessageSummary[]) => {
+  const mergeLatestMessages = useCallback((latest: ThreadMessageSummary[]) => {
     setMessages((prev) => {
       if (prev.length == 0) {
         if (userAtBottomRef.current) {
@@ -332,7 +337,7 @@ export function useThreadsController() {
       if (!changed) return prev;
       return trimIfNeeded(updated);
     });
-  };
+  }, []);
   const refreshConversations = useCallback(async (): Promise<RefreshConversationsResult> => {
     const [nextDmResult, nextChannelsResult] = await Promise.allSettled([
       listDmConversations(),
@@ -429,6 +434,7 @@ export function useThreadsController() {
   const loadThreadMentions = useCallback(async (conversationId: string) => {
     try {
       const mentions = await listUnreadThreadMentions();
+      if (activeConversationRef.current?.id !== conversationId) return;
       const messageIds = new Set<string>();
       const replyMap = new Map<string, Set<string>>();
       for (const mention of mentions) {
@@ -453,6 +459,7 @@ export function useThreadsController() {
   }, [syncMentionCounts, updateOffscreenMentionCount]);
 
   const syncVisibleMentions = useCallback(async () => {
+    if (document.querySelector(".thread-replies")) return;
     const container = messageListRef.current;
     const pending = pendingMentionMessageIdsRef.current;
     if (!container || pending.size === 0) {
@@ -501,6 +508,7 @@ export function useThreadsController() {
         const page = compressedHistoryRef.current.pop();
         if (page) {
           const older = await decompressMessages(page);
+          if (activeConversationRef.current?.id !== activeConversation.id) return;
           if (older.length > 0) {
             prependMessages(older);
           }
@@ -514,6 +522,7 @@ export function useThreadsController() {
         limit: MESSAGES_PAGE_SIZE,
         cursor
       });
+      if (activeConversationRef.current?.id !== activeConversation.id) return;
       if (data.length == 0) {
         setHasMoreMessages(false);
         return;
@@ -690,7 +699,7 @@ export function useThreadsController() {
     });
   }, [channelConversations, actions.forwardSearch]);
   const media = useThreadMedia({
-    activeConversationId: activeConversation?.id ?? null,
+    activeConversationId: canRead ? activeConversation?.id ?? null : null,
     messages,
     replies: actions.replies,
     setMessages,
@@ -753,6 +762,16 @@ export function useThreadsController() {
     }, 120);
   }, [syncVisibleReplyMentions]);
 
+
+  const previousStatus = useRef(socketStatus);
+  useEffect(() => {
+    if (socketStatus === "connected" && previousStatus.current !== "connected") {
+      const conversation = activeConversationRef.current;
+      if (conversation) void refreshActiveConversation(conversation);
+      if (actions.replyOpen) void actions.refreshReplies();
+    }
+    previousStatus.current = socketStatus;
+  }, [socketStatus, refreshActiveConversation, actions.replyOpen, actions.refreshReplies]);
 
   const scheduleThreadRefresh = useCallback(() => {
     if (threadRefreshTimerRef.current !== null) return;
@@ -868,8 +887,11 @@ export function useThreadsController() {
   }, [searchParams]);
 
   useEffect(() => {
+
     const dmId = searchParams.get("dm");
     const channelId = searchParams.get("channel");
+    const selected = activeTab === "dms" ? dmId : channelId;
+    if (!selected || (activeConversation && selected !== activeConversation.id)) setActiveConversation(null);
     if (activeTab === "dms" && dmId) {
       const match = dmConversations.find((item) => item.id === dmId);
       if (match && match.id != activeConversation?.id) {
@@ -901,6 +923,9 @@ export function useThreadsController() {
       setChannelSaveState("idle");
       return;
     }
+    if (lastSavedChannelRef.current?.id === activeChannel.id && (savingChannelSettings ||
+        channelNameDraft !== lastSavedChannelRef.current.name ||
+        channelDescriptionDraft !== (lastSavedChannelRef.current.description ?? ""))) return;
     setChannelNameDraft(activeChannel.name);
     setChannelDescriptionDraft(activeChannel.description ?? "");
     lastSavedChannelRef.current = {
@@ -912,11 +937,14 @@ export function useThreadsController() {
   }, [activeChannel?.id, activeChannel?.name, activeChannel?.description]);
 
   useEffect(() => {
-    if (!activeChannel || !canEditChannel) return;
+    if (!activeChannel || !canEditChannel || savingChannelSettings) return;
     const name = channelNameDraft.trim();
     const description = channelDescriptionDraft.trim();
     if (!name) return;
     const normalizedDescription = description.length > 0 ? description : null;
+    const signature = JSON.stringify([activeChannel.id,name,normalizedDescription]);
+    if (failedDetails.current === signature) return;
+    failedDetails.current = "";
     const lastSaved = lastSavedChannelRef.current;
     if (!lastSaved || lastSaved.id !== activeChannel.id) return;
     if (name === lastSaved.name && normalizedDescription === lastSaved.description) return;
@@ -926,6 +954,7 @@ export function useThreadsController() {
       setChannelSaveState("saving");
       updateChannel(activeChannel.id, { name, description: normalizedDescription })
         .then((updated) => {
+          if (activeConversationRef.current?.id !== updated.id) return;
           lastSavedChannelRef.current = {
             id: updated.id,
             name: updated.name,
@@ -938,6 +967,8 @@ export function useThreadsController() {
           setChannelSaveState("saved");
         })
         .catch(() => {
+          if (activeConversationRef.current?.id !== activeChannel.id) return;
+          failedDetails.current = signature;
           setChannelSaveState("error");
         })
         .finally(() => {
@@ -948,7 +979,7 @@ export function useThreadsController() {
     return () => {
       window.clearTimeout(timer);
     };
-  }, [channelNameDraft, channelDescriptionDraft, activeChannel?.id, canManageChannel]);
+  }, [channelNameDraft, channelDescriptionDraft, activeChannel?.id, canEditChannel, savingChannelSettings]);
 
   useEffect(() => {
     let active = true;
@@ -981,7 +1012,13 @@ export function useThreadsController() {
     };
   }, [refreshMentions]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
+    setMessages([]);
+    setImagePreview(null);
+    setVideoPreview(null);
+    pendingMentionMessageIdsRef.current.clear();
+    pendingReplyMentionsByMessageRef.current.clear();
+    pendingNewMessageIdsRef.current.clear();
     pendingScrollRef.current = true;
     userAtBottomRef.current = true;
     lastMessageIdRef.current = null;
@@ -1042,23 +1079,27 @@ export function useThreadsController() {
 
   useEffect(() => {
     if (!activeConversation) return;
+    const requested = searchParams.get(activeConversation.type === "dm" ? "dm" : "channel");
+    if (requested !== activeConversation.id) return;
     const handleMentionParams = async () => {
       const mentionMessageId = searchParams.get("mention");
+      if (!mentionMessageId) handledMentionParamRef.current = null;
+      if (!searchParams.has("replyMention")) handledReplyMentionParamRef.current = null;
       if (mentionMessageId && handledMentionParamRef.current !== mentionMessageId) {
         if (!messagesRef.current.some((message) => message.id === mentionMessageId)) {
           await ensureMessageLoaded(mentionMessageId);
         }
+        if (activeConversationRef.current?.id !== requested) return;
         const target = messagesRef.current.find((message) => message.id === mentionMessageId);
         if (target) {
           handledMentionParamRef.current = mentionMessageId;
-          const node = messageListRef.current?.querySelector<HTMLElement>(`#message-${mentionMessageId}`);
-          node?.scrollIntoView({ block: "center", behavior: "smooth" });
+          revealWhenMounted(`message-${mentionMessageId}`);
           scheduleMentionSync();
           setSearchParams((prev) => {
             const next = new URLSearchParams(prev);
             next.delete("mention");
             return next;
-          });
+          }, { replace: true });
         }
       }
 
@@ -1070,13 +1111,13 @@ export function useThreadsController() {
           if (!messagesRef.current.some((message) => message.id === replyMessageId)) {
             await ensureMessageLoaded(replyMessageId);
           }
+          if (activeConversationRef.current?.id !== requested) return;
           const target = messagesRef.current.find((message) => message.id === replyMessageId);
           if (target) {
             handledReplyMentionParamRef.current = key;
-            void actions.openReplyThread(target).then(() => {
+            void actions.openReplyThread(target, replyMentionId).then(() => {
               requestAnimationFrame(() => {
-                const node = actions.replyListRef.current?.querySelector<HTMLElement>(`#reply-${replyMentionId}`);
-                node?.scrollIntoView({ block: "center", behavior: "smooth" });
+                revealWhenMounted(`reply-${replyMentionId}`);
                 scheduleReplyMentionSync();
               });
             });
@@ -1085,7 +1126,7 @@ export function useThreadsController() {
               next.delete("reply");
               next.delete("replyMention");
               return next;
-            });
+            }, { replace: true });
           }
         }
       }
@@ -1137,27 +1178,38 @@ export function useThreadsController() {
       unsubscribe();
     };
   }, [subscribeThreadEvents, scheduleConversationRefresh, scheduleThreadRefresh, scheduleReplyRefresh, actions.replyOpen]);
+  useLayoutEffect(() => {
+    setChannelMembers([]);
+    setCheckedChannel(null);
+    setMemberError(false);
+  }, [activeChannel?.id]);
+
   useEffect(() => {
-    if (!activeConversation || activeConversation.type !== "channel") {
-      setChannelMembers([]);
-      return;
-    }
-    let active = true;
+    if (!activeChannel) return;
+    const id = activeChannel.id;
+    let current = true;
+    let sequence = 0;
     const loadMembers = async () => {
+      const request = ++sequence;
       try {
-        const members = await listChannelMembers(activeConversation.id);
-        if (!active) return;
+        const members = await listChannelMembers(id);
+        if (!current || request !== sequence) return;
         setChannelMembers(members);
+        setCheckedChannel(id);
+        setMemberError(false);
       } catch {
-        // ignore
+        if (!current || request !== sequence) return;
+        setCheckedChannel(null);
+        setMemberError(true);
       }
     };
-    loadMembers();
+    void loadMembers();
+    window.addEventListener("focus", loadMembers);
     return () => {
-      active = false;
+      current = false;
+      window.removeEventListener("focus", loadMembers);
     };
-  }, [activeConversation?.id, activeConversation?.type]);
-
+  }, [activeChannel?.id, socketStatus, memberRefresh]);
   const scrollToBottom = (behavior: ScrollBehavior = "auto") => {
     const container = messageListRef.current;
     if (!container) return;
@@ -1227,7 +1279,7 @@ export function useThreadsController() {
         }
         const node = messageListRef.current?.querySelector<HTMLElement>(`#message-${pendingMessageId}`);
         if (node) {
-          node.scrollIntoView({ block: "center", behavior: "smooth" });
+          revealTarget(node);
           scheduleMentionSync();
           return;
         }
@@ -1242,11 +1294,10 @@ export function useThreadsController() {
       }
       const targetMessage = messagesRef.current.find((message) => message.id === replyTargetId);
       if (!targetMessage) return;
-      await actions.openReplyThread(targetMessage);
       const replyId = actions.replies.find((reply) => replyIds.has(reply.id))?.id ?? Array.from(replyIds)[0];
+      await actions.openReplyThread(targetMessage, replyId);
       requestAnimationFrame(() => {
-        const node = actions.replyListRef.current?.querySelector<HTMLElement>(`#reply-${replyId}`);
-        node?.scrollIntoView({ block: "center", behavior: "smooth" });
+        revealWhenMounted(`reply-${replyId}`);
         scheduleReplyMentionSync();
       });
     } finally {
@@ -1262,7 +1313,7 @@ export function useThreadsController() {
     const replyId = actions.replies.find((reply) => pending.has(reply.id))?.id ?? Array.from(pending)[0];
     if (!replyId) return;
     const node = actions.replyListRef.current?.querySelector<HTMLElement>(`#reply-${replyId}`);
-    node?.scrollIntoView({ block: "center", behavior: "smooth" });
+    revealTarget(node);
     scheduleReplyMentionSync();
   }, [actions.replyTarget?.id, actions.replies, scheduleReplyMentionSync]);
 
@@ -1275,7 +1326,7 @@ export function useThreadsController() {
     if (shouldScroll && lastId != lastMessageIdRef.current) {
       requestAnimationFrame(() => {
         requestAnimationFrame(() => {
-          scrollToBottom("auto");
+          if (!messageListRef.current?.querySelector("[data-revealed]")) scrollToBottom("auto");
           if (deferMentionSyncRef.current) {
             deferMentionSyncRef.current = false;
             scheduleMentionSync();
@@ -1327,7 +1378,9 @@ export function useThreadsController() {
     if (loadingMessages) return;
     if (messages.length === 0) return;
     requestAnimationFrame(() => {
-      requestAnimationFrame(() => scrollToBottom("auto"));
+      requestAnimationFrame(() => {
+        if (!messageListRef.current?.querySelector("[data-revealed]")) scrollToBottom("auto");
+      });
     });
   }, [loadingMessages]);
 
@@ -1336,10 +1389,15 @@ export function useThreadsController() {
     scheduleReplyMentionSync();
   }, [actions.replies, actions.replyOpen, scheduleReplyMentionSync]);
 
+  const selection = useRef(0);
+  useEffect(() => { selection.current++; }, [searchParams]);
+
   const handleSelectUser = async (userEntry: ThreadUserSummary) => {
+    const request = ++selection.current;
     try {
       setLoadingMessages(true);
       const conversation = await getOrCreateDmConversation(userEntry.id);
+      if (request !== selection.current) return;
       setActiveConversation(conversation);
       setSearchParams((prev) => {
         const next = new URLSearchParams(prev);
@@ -1347,6 +1405,7 @@ export function useThreadsController() {
         next.set("dm", conversation.id);
         next.delete("channel");
         next.delete("view");
+      next.delete("mention"); next.delete("reply"); next.delete("replyMention");
         return next;
       });
       setDmConversations((prev) => {
@@ -1363,6 +1422,7 @@ export function useThreadsController() {
     }
   };
   const handleSelectChannel = (channel: ChannelConversationSummary) => {
+    selection.current++;
     setActiveConversation(channel);
     setSearchParams((prev) => {
       const next = new URLSearchParams(prev);
@@ -1370,6 +1430,7 @@ export function useThreadsController() {
       next.set("channel", channel.id);
       next.delete("dm");
       next.delete("view");
+      next.delete("mention"); next.delete("reply"); next.delete("replyMention");
       return next;
     });
   };
@@ -1388,6 +1449,7 @@ export function useThreadsController() {
         next.set("channel", created.id);
         next.delete("dm");
         next.delete("view");
+      next.delete("mention"); next.delete("reply"); next.delete("replyMention");
         return next;
       });
       setChannelDraft("");
@@ -1402,6 +1464,7 @@ export function useThreadsController() {
     if (!canAddChannelMembers) return;
     try {
       const updated = await addChannelMembers(activeConversation.id, [{ userId: memberId }]);
+      if (activeConversationRef.current?.id !== activeConversation.id) return;
       setChannelMembers(updated);
     } catch {
       // ignore
@@ -1424,6 +1487,7 @@ export function useThreadsController() {
     ];
     try {
       const updatedMember = await updateChannelMemberOverrides(activeConversation.id, memberId, nextOverrides);
+      if (activeConversationRef.current?.id !== activeConversation.id) return;
       setChannelMembers((prev) => prev.map((member) => (
         member.user.id === memberId ? updatedMember : member
       )));
@@ -1443,6 +1507,7 @@ export function useThreadsController() {
     const nextOverrides = current.overrides.filter((override) => override.permission !== permission);
     try {
       const updatedMember = await updateChannelMemberOverrides(activeConversation.id, memberId, nextOverrides);
+      if (activeConversationRef.current?.id !== activeConversation.id) return;
       setChannelMembers((prev) => prev.map((member) => (
         member.user.id === memberId ? updatedMember : member
       )));
@@ -1456,6 +1521,7 @@ export function useThreadsController() {
     if (!canRemoveChannelMembers) return;
     try {
       await removeChannelMember(activeConversation.id, memberId);
+      if (activeConversationRef.current?.id !== activeConversation.id) return;
       setChannelMembers((prev) => prev.filter((member) => member.user.id !== memberId));
     } catch {
       // ignore
@@ -1506,6 +1572,7 @@ export function useThreadsController() {
         if (next.get("channel") == activeConversation.id) {
           next.delete("channel");
           next.delete("view");
+      next.delete("mention"); next.delete("reply"); next.delete("replyMention");
         }
         return next;
       });
@@ -1530,6 +1597,7 @@ export function useThreadsController() {
         if (next.get("channel") == activeConversation.id) {
           next.delete("channel");
           next.delete("view");
+      next.delete("mention"); next.delete("reply"); next.delete("replyMention");
         }
         return next;
       });
@@ -1569,6 +1637,7 @@ export function useThreadsController() {
     setChannelDescriptionDraft,
     savingChannelSettings,
     channelSaveState,
+    canRead, canWrite, memberError, retryMembers, checked,
     canManageChannel,
     canEditChannel,
     canAddChannelMembers,
@@ -1607,10 +1676,6 @@ export function useThreadsController() {
     messageListRef,
     handleMessageScroll,
     replySeenCounts,
-    hoveredMessageId,
-    setHoveredMessageId,
-    reactionPickerMessageId,
-    setReactionPickerMessageId,
     reactionDetailsOpenId: actions.reactionDetailsOpenId,
     reactionDetailsByMessageId: actions.reactionDetailsByMessageId,
     reactionDetailsLoadingId: actions.reactionDetailsLoadingId,
@@ -1625,8 +1690,6 @@ export function useThreadsController() {
     editingDraft: actions.editingDraft,
     setEditingDraft: actions.setEditingDraft,
     editingError: actions.editingError,
-    deleteMenuMessageId: actions.deleteMenuMessageId,
-    setDeleteMenuMessageId: actions.setDeleteMenuMessageId,
     setDeleteConfirm: actions.setDeleteConfirm,
     voiceUrls: media.voiceUrls,
     attachmentPreviewUrls: media.attachmentPreviewUrls,
@@ -1660,11 +1723,13 @@ export function useThreadsController() {
     handlePickAttachments: actions.handlePickAttachments,
     sendError: actions.sendError,
     recording: media.recording,
+    recordingStream: media.recordingStream,
     recordingDuration: media.recordingDuration,
     cancelRecording: media.cancelRecording,
     stopRecording: media.stopRecording,
     startRecording: media.startRecording,
-    sending: actions.sending,
+    sending: actions.sending || media.sendingVoice,
+    sendingReply: actions.sendingReply,
     handleSendMessage: actions.handleSendMessage,
     deleteConfirm: actions.deleteConfirm,
     handleDeleteMessage: actions.handleDeleteMessage,
@@ -1696,10 +1761,6 @@ export function useThreadsController() {
     handleReplyScroll,
     jumpToLatestReply: actions.jumpToLatestReply,
     jumpToNextReplyMention,
-    hoveredReplyId,
-    setHoveredReplyId,
-    reactionPickerReplyId,
-    setReactionPickerReplyId,
     handleToggleReplyReaction: actions.handleToggleReplyReaction,
     replyDraft: actions.replyDraft,
     setReplyDraft: actions.setReplyDraft,
@@ -1709,6 +1770,7 @@ export function useThreadsController() {
     handleReplyAttachmentChange: actions.handleReplyAttachmentChange,
     handleReplyRemoveAttachment: actions.handleReplyRemoveAttachment,
     replyRecording: actions.replyRecording,
+    replyRecordingStream: actions.replyRecordingStream,
     replyRecordingDuration: actions.replyRecordingDuration,
     startReplyRecording: actions.startReplyRecording,
     stopReplyRecording: actions.stopReplyRecording,
@@ -1729,32 +1791,3 @@ export function useThreadsController() {
     closeReplyThread: actions.closeReplyThread
   };
 }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-

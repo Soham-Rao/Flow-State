@@ -60,7 +60,11 @@ export function normalizeFocusTimerState(raw: string | null): StoredFocusTimerSt
       ? Math.max(0, Math.floor(parsed.remainingSeconds))
       : totalSeconds;
     const history = Array.isArray(parsed.history)
-      ? parsed.history.filter((entry): entry is FocusSessionEntry =>
+      ? parsed.history.map(entry => {
+          const legacy = entry as FocusSessionEntry & { durationMinutes?: number };
+          return typeof legacy?.durationMinutes === "number" && legacy.durationSeconds == null
+            ? { ...legacy, durationSeconds: Math.round(legacy.durationMinutes * 60) } : entry;
+        }).filter((entry): entry is FocusSessionEntry =>
           Boolean(entry?.id) &&
           (entry.mode === "focus" || entry.mode === "break") &&
           typeof entry.durationSeconds === "number" &&
@@ -75,7 +79,7 @@ export function normalizeFocusTimerState(raw: string | null): StoredFocusTimerSt
       mode,
       remainingSeconds,
       isRunning: Boolean(parsed.isRunning && remainingSeconds > 0),
-      hasStarted: Boolean(parsed.hasStarted),
+      hasStarted: parsed.hasStarted ?? Boolean(parsed.isRunning || remainingSeconds < totalSeconds),
       history,
       updatedAt: typeof parsed.updatedAt === "number" ? parsed.updatedAt : Date.now()
     };
@@ -136,39 +140,70 @@ export function isFocusAudioUnlocked(): boolean {
   return audioUnlocked;
 }
 
+let chime: Promise<AudioBuffer> | undefined;
+let activeChime: AudioBufferSourceNode | undefined;
+let generation = 0;
+
+function loadChime(context: AudioContext) {
+  return chime ??= fetch("/focus-chime.wav")
+    .then(response => response.arrayBuffer())
+    .then(bytes => context.decodeAudioData(bytes));
+}
+
 export function unlockFocusAudio(): void {
   const context = getAudioContext();
   if (!context) return;
-  if (context.state === "suspended") {
-    void context.resume();
-  }
+  if (context.state === "suspended") void context.resume();
   audioUnlocked = true;
+  void loadChime(context).catch(() => { chime = undefined; });
+}
+
+export function stopFocusChime(): void {
+  generation++;
+  activeChime?.stop();
+  activeChime = undefined;
 }
 
 export function playFocusChime(): void {
   const context = getAudioContext();
   if (!context) return;
-  if (context.state === "suspended") {
-    void context.resume();
-  }
-  const now = context.currentTime;
-  const gain = context.createGain();
-  gain.gain.value = 0.0001;
-  gain.connect(context.destination);
+  stopFocusChime();
+  const request = generation;
+  if (context.state === "suspended") void context.resume();
+  void loadChime(context).then(buffer => {
+    if (request !== generation) return;
+    const source = context.createBufferSource();
+    source.buffer = buffer;
+    source.connect(context.destination);
+    source.start();
+    activeChime = source;
+  }).catch(() => { chime = undefined; });
+}
 
-  const beep = (time: number, frequency: number): void => {
-    const osc = context.createOscillator();
-    osc.type = "sine";
-    osc.frequency.value = frequency;
-    osc.connect(gain);
-    osc.start(time);
-    osc.stop(time + 0.12);
-    gain.gain.setValueAtTime(0.0001, time);
-    gain.gain.exponentialRampToValueAtTime(0.2, time + 0.02);
-    gain.gain.exponentialRampToValueAtTime(0.0001, time + 0.12);
+export function skipFocusSession(state: StoredFocusTimerState): StoredFocusTimerState {
+  const total = (state.mode === "focus" ? state.focusMinutes : state.breakMinutes) * 60;
+  const spent = state.hasStarted ? Math.max(0, total - remainingFocusTime(state)) : 0;
+  const { nextState } = completeFocusTimerSession(state);
+  if (!spent) return { ...nextState, history: state.history };
+  nextState.history[0].durationSeconds = spent;
+  return nextState;
+}
+
+export function remainingFocusTime(state: StoredFocusTimerState): number {
+  if (!state.isRunning) return state.remainingSeconds;
+  const elapsed = Math.max(0, Math.floor((Date.now() - state.updatedAt) / 1000));
+  return Math.max(0, state.remainingSeconds - elapsed);
+}
+
+// Re-read inside the origin-wide lock so a second tab observes the completed session.
+export function finishExpiredFocus(key: string, notify: (from: SessionMode, next: SessionMode) => void) {
+  const finish = () => {
+    const current = readFocusTimerState(key);
+    if (!current?.isRunning || remainingFocusTime(current) > 0) return;
+    const completion = completeFocusTimerSession(current);
+    writeFocusTimerState(key, completion.nextState);
+    notify(completion.fromMode, completion.nextMode);
   };
-
-  beep(now, 880);
-  beep(now + 0.2, 880);
-  beep(now + 0.4, 660);
+  if (navigator.locks) return navigator.locks.request(key, finish);
+  finish();
 }

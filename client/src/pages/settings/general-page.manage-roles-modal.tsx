@@ -6,7 +6,7 @@ import { Input } from "@/components/ui/input";
 import type { RolePermission, RoleSummary } from "@/types/roles";
 
 import { permissionGroups, type RoleDraft } from "./general-page.constants";
-import { PermissionToggleRow, SettingsModal } from "./general-page.components";
+import { RoleColor, PermissionToggleRow, SettingsModal } from "./general-page.components";
 
 type ManageRolesModalProps = {
   open: boolean;
@@ -70,19 +70,24 @@ export function ManageRolesModal({
       title="Manage roles"
       description="Review existing roles, adjust permissions, and remove custom roles."
       onClose={onClose}
+      error={rolesError}
+      busy={activeRoleSaving || deletingRoles.size > 0}
+      action={<Button material type="button" onClick={() => { if (activeRole) void onSaveRole(activeRole); }}
+        disabled={!activeRole || !activeRoleDirty || activeRoleSaving || deletingRoles.size > 0}>
+        {activeRoleSaving ? "Saving..." : activeRoleDirty ? "Save role" : "Up to date"}
+      </Button>}
     >
-      {rolesError && <p className="text-sm text-destructive">{rolesError}</p>}
       {rolesLoading ? (
         <p className="text-sm text-muted-foreground">Loading roles...</p>
       ) : (
         <div className="space-y-6">
-          <div className="sticky top-0 z-10 -mx-6 flex flex-wrap items-center justify-between gap-2 border-b border-border/60 bg-background/95 px-6 py-3 backdrop-blur">
+          <div className="sticky top-0 z-10 flex flex-wrap items-center justify-between gap-2 border-b border-border/60 bg-background/95 px-1 py-3">
             <div className="flex flex-wrap items-center gap-2">
               {roles.map((role) => (
                 <button
                   key={role.id}
                   type="button"
-                  onClick={() => onSelectRole(role.id)}
+                  aria-pressed={activeRole?.id === role.id} onClick={() => onSelectRole(role.id)}
                   className={`inline-flex items-center gap-2 rounded-full border px-3 py-1 text-xs font-semibold transition ${
                     activeRole?.id === role.id
                       ? "border-primary/40 bg-primary/10 text-primary"
@@ -94,18 +99,7 @@ export function ManageRolesModal({
                 </button>
               ))}
             </div>
-            <Button
-              type="button"
-              size="sm"
-              onClick={() => {
-                if (activeRole) {
-                  void onSaveRole(activeRole);
-                }
-              }}
-              disabled={!activeRole || !activeRoleDirty || activeRoleSaving}
-            >
-              {activeRoleSaving ? "Saving..." : activeRoleDirty ? "Save role" : "Up to date"}
-            </Button>
+
           </div>
 
           {activeRole && activeRoleDraft ? (
@@ -115,13 +109,13 @@ export function ManageRolesModal({
                 <CardDescription>Update role identity and permissions.</CardDescription>
               </CardHeader>
               <CardContent className="space-y-5">
-                <div className="grid gap-3 sm:grid-cols-[1fr_auto]">
+                <div className="grid gap-3 lg:grid-cols-2">
                   <div className="space-y-1">
                     <label className="text-xs font-semibold uppercase tracking-[0.2em] text-muted-foreground">
                       Role name
                     </label>
                     <Input
-                      value={activeRoleDraft.name}
+                      aria-label="Role name" value={activeRoleDraft.name}
                       onChange={(event) => onChangeRoleDraft(activeRole.id, { name: event.target.value })}
                       disabled={activeRole.isSystem}
                     />
@@ -130,15 +124,8 @@ export function ManageRolesModal({
                     )}
                   </div>
                   <div className="space-y-1">
-                    <label className="text-xs font-semibold uppercase tracking-[0.2em] text-muted-foreground">
-                      Color
-                    </label>
-                    <Input
-                      type="color"
-                      value={activeRoleDraft.color}
-                      onChange={(event) => onChangeRoleDraft(activeRole.id, { color: event.target.value })}
-                      className="h-10 w-full sm:w-16"
-                    />
+                    <p className="text-sm">Color</p>
+                    <RoleColor value={activeRoleDraft.color} onChange={color=>onChangeRoleDraft(activeRole.id,{color})}/>
                   </div>
                 </div>
 
@@ -150,7 +137,7 @@ export function ManageRolesModal({
                     <Input
                       value={permissionSearch}
                       onChange={(event) => setPermissionSearch(event.target.value)}
-                      placeholder="Search by name, description, or permission key"
+                      placeholder="Search permissions"
                     />
                   </div>
                   {visibleGroups.length === 0 ? (
@@ -177,7 +164,7 @@ export function ManageRolesModal({
 
                 {!activeRole.isSystem && (
                   <div className="flex justify-end">
-                    <Button
+                    <Button material
                       type="button"
                       variant="secondary"
                       className="text-red-600 hover:text-red-700"

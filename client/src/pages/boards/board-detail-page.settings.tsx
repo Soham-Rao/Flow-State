@@ -1,9 +1,14 @@
+import { PermissionFields } from "@/components/ui/permission-fields";
 import { ChevronDown, ChevronUp, Plus, Tag, Trash2 } from "lucide-react";
 import React, { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { boardGlassCard, boardGlassInput, boardGlassPill, boardGlassSubtle } from "@/pages/boards/board-glass.styles";
+import { ChoiceField } from "@/components/ui/choice-controls";
+import { MaterialConfirmDialog } from "@/components/ui/material-dialog";
+const boardGlassInput = "editor-input";
+const boardGlassPill = "admin-action";
+const boardGlassSubtle = "admin-section";
 import { boardBackgroundPresets, type BoardBackgroundPreset } from "@/lib/board-backgrounds";
 import { labelColorStyles, labelColors, parseRetentionInput } from "@/pages/boards/board-detail-page.utils";
 import type { BoardBackground, BoardLabel, LabelColor, RetentionMode } from "@/types/board";
@@ -94,20 +99,24 @@ export function BoardSettingsSection({
 }): JSX.Element {
   const [selectedAddUserId, setSelectedAddUserId] = useState("");
   const [permissionsOpenFor, setPermissionsOpenFor] = useState<string | null>(null);
-
+  const [remove, setRemove] = useState<BoardMemberSummary["user"] | null>(null);
+  const colors = labelColors.map(value => ({value,label:value.charAt(0).toUpperCase()+value.slice(1)}));
   const retentionDisabled = retentionDays === 0 && retentionHours === 0 && retentionMinutesPart === 0;
   return (
-    <Card className={boardGlassCard}>
+    <Card data-fs-surface="reading" className="board-admin">
+      <MaterialConfirmDialog open={!!remove} title="Remove board member" initialFocus="cancel" confirmLabel="Remove"
+        description={"Remove “" + (remove?.displayName ?? remove?.name) + "” from “" + boardName + "”?"}
+        onCancel={()=>setRemove(null)} onConfirm={()=>{ if (remove) onRemoveBoardMember?.(remove.id); setRemove(null); }}/>
       <CardHeader className="pb-3">
         <div className="flex items-center justify-between gap-3">
           <div>
             <CardTitle>Board Settings</CardTitle>
           </div>
-          <Button
+          <Button material
             type="button"
             variant="secondary"
             size="sm"
-            onClick={onToggleSettingsOpen}
+            aria-expanded={isSettingsOpen} onClick={onToggleSettingsOpen}
             className={`gap-1 ${boardGlassPill}`}
           >
             {isSettingsOpen ? (<>Hide <ChevronUp className="h-4 w-4" /></>) : (<>Show <ChevronDown className="h-4 w-4" /></>)}
@@ -116,8 +125,9 @@ export function BoardSettingsSection({
       </CardHeader>
       {isSettingsOpen && (
         <CardContent className="space-y-4">
-          <Input value={boardName} onChange={(e) => onBoardNameChange(e.target.value)} className={boardGlassInput} />
-          <textarea
+          <p className="text-sm font-semibold">Board details</p>
+          <Input aria-label="Board name" value={boardName} onChange={(e) => onBoardNameChange(e.target.value)} className={boardGlassInput} />
+          <textarea aria-label="Board description"
             value={boardDescription}
             onChange={(e) => onBoardDescriptionChange(e.target.value)}
             placeholder="Description"
@@ -126,7 +136,7 @@ export function BoardSettingsSection({
           <div className="grid gap-2 sm:grid-cols-3 lg:grid-cols-5">
             {boardBackgroundPresets.map((preset: BoardBackgroundPreset) => (
               <button
-                key={preset.id}
+                key={preset.id} aria-pressed={boardBackground === preset.id}
                 type="button"
                 onClick={() => onApplyBoardBackground(preset.id)}
                 className={`overflow-hidden rounded-md border text-left ${boardGlassSubtle} ${boardBackground === preset.id ? "border-primary ring-2 ring-primary/40" : "border-border"}`}
@@ -141,23 +151,12 @@ export function BoardSettingsSection({
           {boardMembers && workspaceUsers && (
             <div className={`space-y-3 rounded-lg p-3 ${boardGlassSubtle}`}>
               <p className="text-sm font-semibold uppercase tracking-[0.1em] text-muted-foreground">Members & permissions</p>
-              
+
               <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-                <select
-                  value={selectedAddUserId}
-                  onChange={(e) => setSelectedAddUserId(e.target.value)}
-                  className={`h-9 flex-1 rounded-md px-3 text-xs bg-background/50 border border-border/60 ${boardGlassInput}`}
-                >
-                  <option value="">Select workspace user to add...</option>
-                  {workspaceUsers
-                    .filter((u) => !boardMembers.some((m) => m.user.id === u.id))
-                    .map((u) => (
-                      <option key={u.id} value={u.id}>
-                        {u.displayName ?? u.name} (@{u.username})
-                      </option>
-                    ))}
-                </select>
-                <Button
+              <ChoiceField label="Workspace user" placeholder="Select a workspace user" value={selectedAddUserId} onChange={setSelectedAddUserId}
+                options={workspaceUsers.filter(u=>!boardMembers.some(m=>m.user.id===u.id))
+                  .map(u=>({value:u.id,label:(u.displayName ?? u.name) + " (@" + u.username + ")"}))}/>
+                <Button material
                   type="button"
                   size="sm"
                   disabled={!selectedAddUserId}
@@ -183,12 +182,7 @@ export function BoardSettingsSection({
                     member.overrides.map((override) => [override.permission, override.access])
                   );
 
-                  const resolveChecked = (permission: string, fallback: boolean) => {
-                    const override = overridesByPermission.get(permission);
-                    if (override === "allow") return true;
-                    if (override === "deny") return false;
-                    return fallback;
-                  };
+
 
                   const permissionOptions: {
                     key: string;
@@ -226,16 +220,16 @@ export function BoardSettingsSection({
                             onClick={() =>
                               setPermissionsOpenFor((prev) => (prev === member.user.id ? null : member.user.id))
                             }
-                            className="rounded-full border border-border/60 px-2 py-1 text-[10px] text-muted-foreground hover:border-primary hover:text-primary transition"
+                            aria-expanded={permissionsOpenFor === member.user.id} className="rounded-full border border-border/60 px-3 py-1 text-xs text-muted-foreground hover:border-primary hover:text-primary transition"
                           >
                             Permissions
                           </button>
                           {!isCreator && onRemoveBoardMember && (
-                            <Button
+                            <Button material
                               type="button"
                               variant="ghost"
                               size="sm"
-                              onClick={() => onRemoveBoardMember(member.user.id)}
+                        aria-label={"Remove " + member.user.name} onClick={() => setRemove(member.user)}
                               className="h-7 w-7 p-0 text-red-600 hover:text-red-700 hover:bg-red-50 dark:hover:bg-red-950/20"
                             >
                               <Trash2 className="h-3.5 w-3.5" />
@@ -245,32 +239,8 @@ export function BoardSettingsSection({
                       </div>
 
                       {permissionsOpenFor === member.user.id && (
-                        <div className="mt-2 space-y-2 border-t border-border/40 pt-2 text-[11px] text-muted-foreground">
-                          {permissionOptions.map((option) => {
-                            const overrideVal = overridesByPermission.get(option.key) ?? "none";
-                            return (
-                              <div
-                                key={option.key}
-                                className="flex items-center justify-between gap-2 rounded px-1 py-0.5 hover:bg-muted/40"
-                              >
-                                <span className="font-medium">{option.label}</span>
-                                <select
-                                  value={overrideVal}
-                                  onChange={(e) => {
-                                    if (onUpdateBoardMemberOverride) {
-                                      onUpdateBoardMemberOverride(member.user.id, option.key, e.target.value as any);
-                                    }
-                                  }}
-                                  className="h-6 rounded border border-border/60 bg-background px-1 text-[10px]"
-                                >
-                                  <option value="none">Inherit ({option.fallback ? "Allow" : "Deny"})</option>
-                                  <option value="allow">Allow</option>
-                                  <option value="deny">Deny</option>
-                                </select>
-                              </div>
-                            );
-                          })}
-                        </div>
+                        <PermissionFields name={member.user.name} options={permissionOptions} overrides={overridesByPermission}
+                          onChange={(permission, access) => onUpdateBoardMemberOverride?.(member.user.id, permission, access)} />
                       )}
                     </div>
                   );
@@ -332,19 +302,21 @@ export function BoardSettingsSection({
               </label>
             </div>
             <div className="grid gap-2 sm:grid-cols-2">
-              <Button
+              <Button material
                 type="button"
-                variant={retentionMode === "card_and_attachments" ? "default" : "secondary"}
+                variant="secondary"
                 onClick={() => onRetentionModeChange("card_and_attachments")}
-                className={`${boardGlassPill} ${retentionMode === "card_and_attachments" ? "ring-2 ring-primary/60 border-primary/60 bg-white/80 dark:bg-black/70" : "opacity-85 hover:opacity-100 hover:border-primary/40"}`}
+                aria-pressed={retentionMode === "card_and_attachments"}
+                className="retention-choice"
               >
                 Delete card + attachments
               </Button>
-              <Button
+              <Button material
                 type="button"
-                variant={retentionMode === "attachments_only" ? "default" : "secondary"}
+                variant="secondary"
                 onClick={() => onRetentionModeChange("attachments_only")}
-                className={`${boardGlassPill} ${retentionMode === "attachments_only" ? "ring-2 ring-primary/60 border-primary/60 bg-white/80 dark:bg-black/70" : "opacity-85 hover:opacity-100 hover:border-primary/40"}`}
+                aria-pressed={retentionMode === "attachments_only"}
+                className="retention-choice"
               >
                 Delete attachments only
               </Button>
@@ -414,18 +386,8 @@ export function BoardSettingsSection({
                 onChange={(event) => onNewLabelNameChange(event.target.value)}
                 placeholder="New label name"
               />
-              <select
-                value={newLabelColor}
-                onChange={(event) => onNewLabelColorChange(event.target.value as LabelColor)}
-                className={`h-10 rounded-md px-3 text-sm ${boardGlassInput}`}
-              >
-                {labelColors.map((color) => (
-                  <option key={color} value={color}>
-                    {color.charAt(0).toUpperCase() + color.slice(1)}
-                  </option>
-                ))}
-              </select>
-              <Button type="submit" className={`gap-1 ${boardGlassPill}`}>
+            <ChoiceField label="New label color" options={colors} value={newLabelColor} onChange={value=>onNewLabelColorChange(value as LabelColor)}/>
+              <Button material type="submit" className={`gap-1 ${boardGlassPill}`}>
                 <Plus className="h-4 w-4" />
                 Add label
               </Button>
@@ -441,7 +403,7 @@ export function BoardSettingsSection({
                     <div key={label.id} className="flex flex-wrap items-center gap-2">
                       <span className={`h-2.5 w-2.5 rounded-full ${labelColorStyles[draftColor].dot}`} />
                       <Input
-                        value={draftName}
+                        aria-label={"Rename " + label.name} value={draftName}
                         onChange={(event) => {
                           const value = event.target.value;
                           onLabelDraftChange(label.id, value);
@@ -449,22 +411,11 @@ export function BoardSettingsSection({
                         }}
                         className={`h-9 max-w-[220px] ${boardGlassInput}`}
                       />
-                      <select
-                        value={draftColor}
-                        onChange={(event) => {
-                          const value = event.target.value as LabelColor;
-                          onLabelColorDraftChange(label.id, value);
-                          scheduleLabelAutosave(label.id, draftName, value);
-                        }}
-                        className={`h-9 rounded-md px-2 text-xs ${boardGlassInput}`}
-                      >
-                        {labelColors.map((color) => (
-                          <option key={color} value={color}>
-                            {color.charAt(0).toUpperCase() + color.slice(1)}
-                          </option>
-                        ))}
-                      </select>
-                      <Button
+                  <ChoiceField label={"Color for " + label.name} options={colors} value={draftColor} onChange={value=>{
+                    onLabelColorDraftChange(label.id,value as LabelColor);
+                    scheduleLabelAutosave(label.id,draftName,value as LabelColor);
+                  }}/>
+                      <Button material
                         type="button"
                         variant="ghost"
                         size="sm"
@@ -488,10 +439,10 @@ export function BoardSettingsSection({
               {isAutosavingBoard ? "Saving..." : "Changes save automatically"}
             </p>
             <div className="flex flex-wrap items-center gap-2">
-              <Button type="button" variant="ghost" className={boardGlassPill} onClick={onOpenArchiveBoard}>
+              <Button material type="button" variant="ghost" className={boardGlassPill} onClick={onOpenArchiveBoard}>
                 Archive board
               </Button>
-              <Button type="button" variant="ghost" className={boardGlassPill} onClick={onOpenDeleteBoard}>
+              <Button material type="button" variant="ghost" className={boardGlassPill} onClick={onOpenDeleteBoard}>
                 Delete board
               </Button>
             </div>
@@ -501,11 +452,3 @@ export function BoardSettingsSection({
     </Card>
   );
 }
-
-
-
-
-
-
-
-

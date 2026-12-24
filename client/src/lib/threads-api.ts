@@ -1,5 +1,5 @@
 import { apiRequest } from "@/lib/api-client";
-import { getSessionToken } from "@/lib/session";
+import { getActiveWorkspaceId, getSessionToken } from "@/lib/session";
 import type {
   ChannelConversationSummary,
   ChannelMemberSummary,
@@ -99,7 +99,7 @@ export async function listChannelMembers(conversationId: string): Promise<Channe
   return apiRequest<ChannelMemberSummary[]>(`/threads/channels/${conversationId}/members`, {
     method: "GET",
     auth: true,
-    cacheTtlMs: 8_000,
+    cacheTtlMs: 0,
     cacheTags: [`threads:channel-members:${conversationId}`]
   });
 }
@@ -153,6 +153,26 @@ export async function listThreadMessages(conversationId: string, params?: { limi
   });
 }
 
+type PostMedia = { files: File[] } | { voice: Blob; durationSec: number };
+
+function postBody(input: object, media?: PostMedia) {
+  if (!media) return JSON.stringify(input);
+  const form = new FormData();
+  form.append("payload", JSON.stringify(input));
+  if ("files" in media) {
+    if (media.files.length > 10 || media.files.some(file => file.size > 15 * 1024 * 1024)) {
+      throw new Error("Choose up to 10 files of 15 MB each.");
+    }
+    media.files.forEach(file => form.append("files", file));
+  } else {
+    if (!media.voice.size || media.voice.size > 15 * 1024 * 1024) throw new Error("Record a voice note of up to 15 MB.");
+    const extension = media.voice.type.includes("mp4") ? "mp4" : media.voice.type.includes("ogg") ? "ogg" : "webm";
+    form.append("voice", media.voice, "voice." + extension);
+    form.append("durationSec", String(Math.max(1, Math.round(media.durationSec))));
+  }
+  return form;
+}
+
 export async function createThreadMessage(
   conversationId: string,
   input: {
@@ -163,12 +183,11 @@ export async function createThreadMessage(
     hasVoiceNote?: boolean;
     replyToMessageId?: string;
     replyToReplyId?: string;
-  }
-): Promise<ThreadMessageSummary> {
+  }, media?: PostMedia): Promise<ThreadMessageSummary> {
   return apiRequest<ThreadMessageSummary>(`/threads/conversations/${conversationId}/messages`, {
     method: "POST",
     auth: true,
-    body: JSON.stringify(input)
+    body: postBody(input, media)
   });
 }
 
@@ -220,22 +239,23 @@ export async function deleteThreadReply(replyId: string, scope: "me" | "all" = "
   });
 }
 
-export async function createThreadReply(messageId: string, input: { body: string; mentions?: string[]; hasAttachments?: boolean; hasVoiceNote?: boolean; replyToReplyId?: string }): Promise<ThreadReplySummary> {
+export async function createThreadReply(messageId: string, input: { body: string; mentions?: string[]; hasAttachments?: boolean; hasVoiceNote?: boolean; replyToReplyId?: string }, media?: PostMedia): Promise<ThreadReplySummary> {
   return apiRequest<ThreadReplySummary>(`/threads/messages/${messageId}/replies`, {
     method: "POST",
     auth: true,
-    body: JSON.stringify(input)
+    body: postBody(input, media)
   });
 }
 
 export async function createThreadMessageAttachments(messageId: string, files: File[]): Promise<ThreadAttachment[]> {
   const token = getSessionToken();
+  const workspaceId = getActiveWorkspaceId();
   const formData = new FormData();
   files.forEach((file) => formData.append("files", file));
 
   const response = await fetch(`${API_BASE_URL}/threads/messages/${messageId}/attachments`, {
     method: "POST",
-    headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+    headers: token ? { Authorization: `Bearer ${token}`, ...(workspaceId && { "X-Workspace-Id": workspaceId }) } : undefined,
     body: formData
   });
 
@@ -252,9 +272,10 @@ export async function createThreadMessageAttachments(messageId: string, files: F
 
 export async function fetchThreadAttachmentBlob(attachmentId: string): Promise<Blob> {
   const token = getSessionToken();
+  const workspaceId = getActiveWorkspaceId();
   const response = await fetch(`${API_BASE_URL}/threads/attachments/${attachmentId}/download`, {
     method: "GET",
-    headers: token ? { Authorization: `Bearer ${token}` } : undefined
+    headers: token ? { Authorization: `Bearer ${token}`, ...(workspaceId && { "X-Workspace-Id": workspaceId }) } : undefined
   });
 
   if (!response.ok) {
@@ -266,9 +287,10 @@ export async function fetchThreadAttachmentBlob(attachmentId: string): Promise<B
 
 export async function downloadThreadAttachment(attachmentId: string, filename: string): Promise<void> {
   const token = getSessionToken();
+  const workspaceId = getActiveWorkspaceId();
   const response = await fetch(`${API_BASE_URL}/threads/attachments/${attachmentId}/download`, {
     method: "GET",
-    headers: token ? { Authorization: `Bearer ${token}` } : undefined
+    headers: token ? { Authorization: `Bearer ${token}`, ...(workspaceId && { "X-Workspace-Id": workspaceId }) } : undefined
   });
 
   if (!response.ok) {
@@ -321,13 +343,14 @@ export async function toggleThreadReplyReaction(replyId: string, input: { emoji:
 
 export async function createThreadVoiceNote(messageId: string, file: File, durationSec: number): Promise<ThreadVoiceNote> {
   const token = getSessionToken();
+  const workspaceId = getActiveWorkspaceId();
   const formData = new FormData();
   formData.append("voice", file);
   formData.append("durationSec", String(durationSec));
 
   const response = await fetch(`${API_BASE_URL}/threads/messages/${messageId}/voice-note`, {
     method: "POST",
-    headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+    headers: token ? { Authorization: `Bearer ${token}`, ...(workspaceId && { "X-Workspace-Id": workspaceId }) } : undefined,
     body: formData
   });
 
@@ -344,9 +367,10 @@ export async function createThreadVoiceNote(messageId: string, file: File, durat
 
 export async function fetchThreadVoiceNote(voiceNoteId: string): Promise<Blob> {
   const token = getSessionToken();
+  const workspaceId = getActiveWorkspaceId();
   const response = await fetch(`${API_BASE_URL}/threads/voice-notes/${voiceNoteId}/download`, {
     method: "GET",
-    headers: token ? { Authorization: `Bearer ${token}` } : undefined
+    headers: token ? { Authorization: `Bearer ${token}`, ...(workspaceId && { "X-Workspace-Id": workspaceId }) } : undefined
   });
 
   if (!response.ok) {
@@ -360,12 +384,13 @@ export async function fetchThreadVoiceNote(voiceNoteId: string): Promise<Blob> {
 
 export async function createThreadReplyAttachments(replyId: string, files: File[]): Promise<ThreadReplyAttachment[]> {
   const token = getSessionToken();
+  const workspaceId = getActiveWorkspaceId();
   const formData = new FormData();
   files.forEach((file) => formData.append("files", file));
 
   const response = await fetch(`${API_BASE_URL}/threads/replies/${replyId}/attachments`, {
     method: "POST",
-    headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+    headers: token ? { Authorization: `Bearer ${token}`, ...(workspaceId && { "X-Workspace-Id": workspaceId }) } : undefined,
     body: formData
   });
 
@@ -382,13 +407,14 @@ export async function createThreadReplyAttachments(replyId: string, files: File[
 
 export async function createThreadReplyVoiceNote(replyId: string, file: File, durationSec: number): Promise<ThreadReplyVoiceNote> {
   const token = getSessionToken();
+  const workspaceId = getActiveWorkspaceId();
   const formData = new FormData();
   formData.append("voice", file);
   formData.append("durationSec", String(durationSec));
 
   const response = await fetch(`${API_BASE_URL}/threads/replies/${replyId}/voice-note`, {
     method: "POST",
-    headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+    headers: token ? { Authorization: `Bearer ${token}`, ...(workspaceId && { "X-Workspace-Id": workspaceId }) } : undefined,
     body: formData
   });
 
@@ -405,9 +431,10 @@ export async function createThreadReplyVoiceNote(replyId: string, file: File, du
 
 export async function fetchThreadReplyAttachmentBlob(attachmentId: string): Promise<Blob> {
   const token = getSessionToken();
+  const workspaceId = getActiveWorkspaceId();
   const response = await fetch(`${API_BASE_URL}/threads/reply-attachments/${attachmentId}/download`, {
     method: "GET",
-    headers: token ? { Authorization: `Bearer ${token}` } : undefined
+    headers: token ? { Authorization: `Bearer ${token}`, ...(workspaceId && { "X-Workspace-Id": workspaceId }) } : undefined
   });
 
   if (!response.ok) {
@@ -419,9 +446,10 @@ export async function fetchThreadReplyAttachmentBlob(attachmentId: string): Prom
 
 export async function downloadThreadReplyAttachment(attachmentId: string, filename: string): Promise<void> {
   const token = getSessionToken();
+  const workspaceId = getActiveWorkspaceId();
   const response = await fetch(`${API_BASE_URL}/threads/reply-attachments/${attachmentId}/download`, {
     method: "GET",
-    headers: token ? { Authorization: `Bearer ${token}` } : undefined
+    headers: token ? { Authorization: `Bearer ${token}`, ...(workspaceId && { "X-Workspace-Id": workspaceId }) } : undefined
   });
 
   if (!response.ok) {
@@ -441,9 +469,10 @@ export async function downloadThreadReplyAttachment(attachmentId: string, filena
 
 export async function fetchThreadReplyVoiceNote(voiceNoteId: string): Promise<Blob> {
   const token = getSessionToken();
+  const workspaceId = getActiveWorkspaceId();
   const response = await fetch(`${API_BASE_URL}/threads/reply-voice-notes/${voiceNoteId}/download`, {
     method: "GET",
-    headers: token ? { Authorization: `Bearer ${token}` } : undefined
+    headers: token ? { Authorization: `Bearer ${token}`, ...(workspaceId && { "X-Workspace-Id": workspaceId }) } : undefined
   });
 
   if (!response.ok) {
@@ -452,7 +481,3 @@ export async function fetchThreadReplyVoiceNote(voiceNoteId: string): Promise<Bl
 
   return response.blob();
 }
-
-
-
-

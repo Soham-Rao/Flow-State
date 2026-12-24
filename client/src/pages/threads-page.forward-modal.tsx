@@ -1,3 +1,4 @@
+import { EditorDialog } from "@/components/ui/material-dialog";
 import { Search } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -35,16 +36,9 @@ export function ThreadsForwardModal({
   if (!open || !forwardTarget) return null;
 
   return (
-    <div className="absolute inset-0 z-30">
-      <div className="absolute inset-0 bg-background/40" onClick={onClose} />
-      <div className="absolute left-1/2 top-1/2 w-full max-w-sm -translate-x-1/2 -translate-y-1/2 rounded-xl border border-border/70 bg-card/95 p-4 shadow-xl">
-        <div className="flex items-center justify-between">
-          <p className="text-xs font-semibold uppercase tracking-[0.2em] text-muted-foreground">Forward message</p>
-          <Button variant="ghost" size="sm" onClick={onClose}>
-            Close
-          </Button>
-        </div>
-        <p className="mt-2 text-xs text-muted-foreground">Select a DM or channel to forward this message.</p>
+    <EditorDialog open title="Forward message" description="Select a teammate or channel to send this message to."
+      overlayClassName="z-[90]" onOpenChange={next=>{ if (!next) onClose(); }}
+      footer={<Button material variant="ghost" onClick={onClose}>Cancel</Button>}>
         <div className="mt-3 flex items-center gap-2 rounded-lg border border-border/70 bg-background/60 px-3 py-2 text-xs text-muted-foreground">
           <Search className="h-4 w-4" />
           <input
@@ -108,13 +102,6 @@ export function ThreadsForwardModal({
           )}
         </div>
         {forwardError && <p className="mt-2 text-xs text-rose-500">{forwardError}</p>}
-      </div>
-    </div>
+    </EditorDialog>
   );
 }
-
-
-
-
-
-

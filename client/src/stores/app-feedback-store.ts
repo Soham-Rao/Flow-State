@@ -15,6 +15,7 @@ interface AppFeedbackState {
 
 export const useAppFeedbackStore = create<AppFeedbackState>((set) => ({
   dialog: null,
-  openDialog: (dialog) => set({ dialog }),
+  // A polling failure must not replace an outstanding sign-in action.
+  openDialog: (dialog) => set((state) => state.dialog?.onConfirm ? state : { dialog }),
   clearDialog: () => set({ dialog: null })
 }));

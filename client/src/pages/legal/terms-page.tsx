@@ -5,6 +5,7 @@ export function TermsPage(): JSX.Element {
     <PublicPageLayout
       title="Terms of Use"
       description="These Terms of Use govern your access to and use of the FlowState service."
+      reading
       maxWidthClassName="max-w-4xl"
     >
       <article className="space-y-6 text-sm leading-7 text-foreground/90">

@@ -1,5 +1,5 @@
 import { boardGlassPill } from "@/pages/boards/board-glass.styles";
-import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { MaterialConfirmDialog as ConfirmDialog } from "@/components/ui/material-dialog";
 import { getCommentSnippet } from "@/pages/boards/board-detail-page.utils";
 import type { BoardCard, BoardComment, BoardLabel, BoardList, Checklist, ChecklistItem } from "@/types/board";
 
@@ -70,7 +70,7 @@ export function BoardDetailDialogs({
 }): JSX.Element {
   return (
     <>
-      <ConfirmDialog
+      <ConfirmDialog overlayClassName="z-[90]" initialFocus="cancel"
         open={permissionError !== null}
         title="Permission denied"
         description={permissionError ?? ""}
@@ -84,7 +84,7 @@ export function BoardDetailDialogs({
           Saved
         </div>
       )}
-      <ConfirmDialog
+      <ConfirmDialog overlayClassName="z-[90]" initialFocus="cancel"
         open={restoreConflict !== null}
         title="Name conflict"
         description={restoreConflict?.message ?? ""}
@@ -93,7 +93,7 @@ export function BoardDetailDialogs({
         onCancel={onDismissRestoreConflict}
         onConfirm={onConfirmRestoreConflict}
       />
-      <ConfirmDialog
+      <ConfirmDialog overlayClassName="z-[90]" initialFocus="cancel"
         open={isArchiveBoardOpen}
         title="Archive board"
         description={`Archive "${boardName}"? You can restore it for 7 days.`}
@@ -102,7 +102,7 @@ export function BoardDetailDialogs({
         onCancel={onCancelArchiveBoard}
         onConfirm={onConfirmArchiveBoard}
       />
-      <ConfirmDialog
+      <ConfirmDialog overlayClassName="z-[90]" initialFocus="cancel"
         open={isDeleteBoardOpen}
         title="Delete board"
         description={`Delete "${boardName}" and all its lists? This cannot be undone.`}
@@ -111,7 +111,7 @@ export function BoardDetailDialogs({
         onCancel={onCancelDeleteBoard}
         onConfirm={onConfirmDeleteBoard}
       />
-      <ConfirmDialog
+      <ConfirmDialog overlayClassName="z-[90]" initialFocus="cancel"
         open={cardToDelete !== null}
         title="Delete card"
         description={`Delete "${cardToDelete?.title ?? "this card"}"?`}
@@ -120,7 +120,7 @@ export function BoardDetailDialogs({
         onCancel={onCancelDeleteCard}
         onConfirm={onConfirmDeleteCard}
       />
-      <ConfirmDialog
+      <ConfirmDialog overlayClassName="z-[90]" initialFocus="cancel"
         open={commentToDelete !== null}
         title="Delete comment"
         description={`Delete "${commentToDelete ? getCommentSnippet(commentToDelete.body) : "this comment"}"?`}
@@ -129,7 +129,7 @@ export function BoardDetailDialogs({
         onCancel={onCancelDeleteComment}
         onConfirm={onConfirmDeleteComment}
       />
-      <ConfirmDialog
+      <ConfirmDialog overlayClassName="z-[90]" initialFocus="cancel"
         open={checklistToDelete !== null}
         title="Delete checklist"
         description={`Delete "${checklistToDelete?.title ?? "this checklist"}"?`}
@@ -138,7 +138,7 @@ export function BoardDetailDialogs({
         onCancel={onCancelDeleteChecklist}
         onConfirm={onConfirmDeleteChecklist}
       />
-      <ConfirmDialog
+      <ConfirmDialog overlayClassName="z-[90]" initialFocus="cancel"
         open={checklistItemToDelete !== null}
         title="Delete checklist item"
         description={`Delete "${checklistItemToDelete?.item.title ?? "this item"}"?`}
@@ -147,7 +147,7 @@ export function BoardDetailDialogs({
         onCancel={onCancelDeleteChecklistItem}
         onConfirm={onConfirmDeleteChecklistItem}
       />
-      <ConfirmDialog
+      <ConfirmDialog overlayClassName="z-[90]" initialFocus="cancel"
         open={labelToDelete !== null}
         title="Delete label"
         description={`Delete "${labelToDelete?.name ?? "this label"}" from this board and all cards?`}
@@ -156,7 +156,7 @@ export function BoardDetailDialogs({
         onCancel={onCancelDeleteLabel}
         onConfirm={onConfirmDeleteLabel}
       />
-      <ConfirmDialog
+      <ConfirmDialog overlayClassName="z-[90]" initialFocus="cancel"
         open={listToDelete !== null}
         title="Delete list"
         description={`Delete "${listToDelete?.name ?? "this list"}"?`}
@@ -168,11 +168,3 @@ export function BoardDetailDialogs({
     </>
   );
 }
-
-
-
-
-
-
-
-

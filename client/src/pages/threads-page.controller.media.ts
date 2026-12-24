@@ -1,8 +1,8 @@
+import { delivered } from "./threads-page.drafts";
 import { useEffect, useRef, useState } from "react";
 
 import {
   createThreadMessage,
-  createThreadVoiceNote,
   fetchThreadAttachmentBlob,
   fetchThreadReplyAttachmentBlob,
   fetchThreadReplyVoiceNote,
@@ -25,9 +25,11 @@ type ThreadMediaParams = {
 
 type ThreadMediaState = {
   recording: boolean;
+  sendingVoice: boolean;
+  recordingStream: MediaStream | null;
   recordingDuration: number;
   startRecording: () => void;
-  stopRecording: () => void;
+  stopRecording: (action?: "pause" | "resume") => void;
   cancelRecording: () => void;
   voiceUrls: Record<string, string>;
   attachmentPreviewUrls: Record<string, string>;
@@ -47,6 +49,7 @@ export function useThreadMedia({
   const [voiceUrls, setVoiceUrls] = useState<Record<string, string>>({});
   const [attachmentPreviewUrls, setAttachmentPreviewUrls] = useState<Record<string, string>>({});
 
+  const source = useRef(activeConversationId);
   const recorderRef = useRef<MediaRecorder | null>(null);
   const recorderStreamRef = useRef<MediaStream | null>(null);
   const recorderChunksRef = useRef<Blob[]>([]);
@@ -71,11 +74,11 @@ export function useThreadMedia({
   };
 
   useEffect(() => {
-    Object.values(voiceUrlsRef.current).forEach((url) => URL.revokeObjectURL(url));
+    source.current = activeConversationId;
     voiceUrlsRef.current = {};
     voiceFetchRef.current = new Set();
     setVoiceUrls({});
-    Object.values(attachmentPreviewUrlsRef.current).forEach((url) => URL.revokeObjectURL(url));
+
     attachmentPreviewUrlsRef.current = {};
     attachmentPreviewFetchRef.current = new Set();
     setAttachmentPreviewUrls({});
@@ -83,11 +86,23 @@ export function useThreadMedia({
     setRecordingDuration(0);
     setSendError(null);
     setSendingVoice(false);
+    return () => {
+      source.current = null;
+      const recorder = recorderRef.current;
+      if (recorder && recorder.state !== "inactive") {
+        recorder.onstop = null;
+        recorder.stop();
+      }
+      stopRecordingTimer();
+      cleanupRecordingStream();
+      Object.values(voiceUrlsRef.current).forEach(url=>URL.revokeObjectURL(url));
+      Object.values(attachmentPreviewUrlsRef.current).forEach(url=>URL.revokeObjectURL(url));
+    };
   }, [activeConversationId, setSendError]);
 
   useEffect(() => {
     if (messages.length === 0) return;
-    let cancelled = false;
+    const requests = voiceFetchRef.current;
     const fetchMissing = async () => {
       const all = [...messages, ...replies];
       for (const message of all) {
@@ -99,7 +114,7 @@ export function useThreadMedia({
         voiceFetchRef.current.add(voiceNote.id);
         try {
           const blob = isReply ? await fetchThreadReplyVoiceNote(voiceNote.id) : await fetchThreadVoiceNote(voiceNote.id);
-          if (cancelled) return;
+          if (requests !== voiceFetchRef.current) return;
           const url = URL.createObjectURL(blob);
           setVoiceUrl(voiceNote.id, url);
         } catch {
@@ -108,14 +123,12 @@ export function useThreadMedia({
       }
     };
     void fetchMissing();
-    return () => {
-      cancelled = true;
-    };
+
   }, [messages, replies]);
 
   useEffect(() => {
     if (messages.length === 0) return;
-    let cancelled = false;
+    const requests = attachmentPreviewFetchRef.current;
     const fetchAttachmentPreview = async () => {
       const all = [...messages, ...replies];
       for (const message of all) {
@@ -128,7 +141,7 @@ export function useThreadMedia({
           attachmentPreviewFetchRef.current.add(attachment.id);
           try {
             const blob = isReply ? await fetchThreadReplyAttachmentBlob(attachment.id) : await fetchThreadAttachmentBlob(attachment.id);
-            if (cancelled) return;
+            if (requests !== attachmentPreviewFetchRef.current) return;
             const url = URL.createObjectURL(blob);
             setAttachmentPreviewUrl(attachment.id, url);
           } catch {
@@ -138,9 +151,7 @@ export function useThreadMedia({
       }
     };
     void fetchAttachmentPreview();
-    return () => {
-      cancelled = true;
-    };
+
   }, [messages, replies]);
 
   const stopRecordingTimer = () => {
@@ -160,29 +171,27 @@ export function useThreadMedia({
     recordingDurationRef.current = 0;
     setRecordingDuration(0);
     recordingTimerRef.current = window.setInterval(() => {
+      if (recorderRef.current?.state === "paused") return;
       recordingDurationRef.current += 1;
       setRecordingDuration(recordingDurationRef.current);
     }, 1000);
   };
 
   const handleSendVoiceNote = async (blob: Blob, durationSec: number) => {
-    if (!activeConversationId || sendingVoice) return;
+    if (!activeConversationId || source.current !== activeConversationId || sendingVoice) return;
     setSendingVoice(true);
     setSendError(null);
     try {
-      const created = await createThreadMessage(activeConversationId, {
-        body: "",
-        hasVoiceNote: true
-      });
-      const file = new File([blob], `voice-${created.id}.webm`, { type: blob.type || "audio/webm" });
-      const voiceNote = await createThreadVoiceNote(created.id, file, durationSec);
-      const url = URL.createObjectURL(blob);
-      setVoiceUrl(voiceNote.id, url);
-      const enriched = { ...created, voiceNote };
-      setMessages((prev) => [...prev, enriched]);
+      const enriched = await createThreadMessage(activeConversationId, {
+        body: "", hasVoiceNote: true
+      }, { voice: blob, durationSec });
+      if (!enriched.voiceNote) throw new Error("Voice note could not be saved.");
+      if (source.current !== activeConversationId) return;
+      setVoiceUrl(enriched.voiceNote.id, URL.createObjectURL(blob));
+      setMessages(prev => delivered(prev,enriched));
       await refreshConversations();
     } catch (error) {
-      setSendError(error instanceof Error ? error.message : "Unable to send voice message right now.");
+      if (source.current === activeConversationId) setSendError(error instanceof Error ? error.message : "Unable to send voice message right now.");
     } finally {
       setSendingVoice(false);
     }
@@ -190,13 +199,14 @@ export function useThreadMedia({
 
   const startRecording = async () => {
     if (recording || sendingVoice) return;
-    setSendError(null);
     if (!navigator.mediaDevices?.getUserMedia) {
       setSendError("Voice recording isn't supported in this browser.");
       return;
     }
+    setSendError(null);
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (source.current !== activeConversationId || recorderRef.current) { stream.getTracks().forEach(track=>track.stop()); return; }
       recorderStreamRef.current = stream;
       const recorder = new MediaRecorder(stream);
       recorderRef.current = recorder;
@@ -232,17 +242,21 @@ export function useThreadMedia({
       startRecordingTimer();
     } catch {
       cleanupRecordingStream();
-      setSendError("Microphone access was blocked.");
+      if (source.current !== activeConversationId) return;
+      setSendError("Microphone access was blocked or recording is unavailable.");
     }
   };
 
-  const stopRecording = () => {
-    if (!recorderRef.current) return;
-    recorderRef.current.stop();
+  const stopRecording = (action?: "pause" | "resume") => {
+    const recorder = recorderRef.current;
+    if (!recorder || recorder.state === "inactive") return;
+    if (action === "pause" && recorder.state === "recording") recorder.pause();
+    else if (action === "resume" && recorder.state === "paused") recorder.resume();
+    else if (!action) recorder.stop();
   };
 
   const cancelRecording = () => {
-    if (!recorderRef.current) {
+    if (!recorderRef.current || recorderRef.current.state === "inactive") {
       setRecording(false);
       stopRecordingTimer();
       cleanupRecordingStream();
@@ -253,7 +267,9 @@ export function useThreadMedia({
   };
 
   return {
+    sendingVoice,
     recording,
+    recordingStream: recorderStreamRef.current,
     recordingDuration,
     startRecording,
     stopRecording,
@@ -262,8 +278,3 @@ export function useThreadMedia({
     attachmentPreviewUrls
   };
 }
-
-
-
-
-

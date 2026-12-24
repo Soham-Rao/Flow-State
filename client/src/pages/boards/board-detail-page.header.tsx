@@ -7,7 +7,7 @@ import { MentionsField } from "@/components/mentions/mentions-input";
 import { CommentNote } from "@/pages/boards/board-detail-page.components";
 import type { BoardComment, BoardMember } from "@/types/board";
 import type { PresenceUser } from "@/types/presence";
-import { boardGlassInput, boardGlassPill, boardGlassSubtle } from "@/pages/boards/board-glass.styles";
+import { boardGlassInput, boardGlassSubtle } from "@/pages/boards/board-glass.styles";
 
 function getPresenceInitials(user: PresenceUser): string {
   const raw = user.displayName || user.username || user.name || user.email || "?";
@@ -17,6 +17,7 @@ function getPresenceInitials(user: PresenceUser): string {
   return initials ? initials.toUpperCase() : "?";
 }
 export function BoardHeaderSection({
+  activity,
   activeBannerClass,
   boardName,
   assignedCount,
@@ -33,6 +34,7 @@ export function BoardHeaderSection({
   onOpenArchivedLists,
   error,
 }: {
+  activity: React.ReactNode;
   activeBannerClass: string;
   boardName: string;
   assignedCount: number;
@@ -51,20 +53,20 @@ export function BoardHeaderSection({
 }): JSX.Element {
   return (
     <>
-      <div className={`h-28 rounded-xl ${activeBannerClass}`} />
-      <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
-        <div className="space-y-3">
+      <div aria-hidden="true" className={`board-swatch ${activeBannerClass}`} />
+      <div className="board-tools">
+        <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2">
-            <h2 className="text-2xl font-semibold tracking-tight">{boardName}</h2>
+            <h1 className="break-words text-2xl font-semibold tracking-tight">{boardName}</h1>
             {assignedCount > 0 && (
-              <span className="rounded-full bg-sky-500/90 px-2 py-0.5 text-[11px] font-semibold text-white">
-                {assignedCount}
+              <span className="shrink-0 rounded-lg bg-fs-reading/75 px-2 py-1 text-xs font-medium text-fs-muted">
+                {assignedCount} mine
               </span>
             )}
           </div>
-          <div className="space-y-2">
+          <div className="board-notes">
             {boardComments.length === 0 ? (
-              <p className="text-sm text-muted-foreground">No board notes yet.</p>
+              null
             ) : (
               <div className="grid gap-2 sm:grid-cols-2">
                 {boardComments.map((comment) => (
@@ -81,17 +83,17 @@ export function BoardHeaderSection({
               </div>
             )}
             <div className="space-y-2">
-              <form className="flex flex-wrap gap-2" onSubmit={onCreateBoardComment}>
+              <form className="flex items-center gap-2" onSubmit={onCreateBoardComment}>
                 <MentionsField
                   value={newBoardComment}
                   onChange={(value) => onNewBoardCommentChange(value)}
                   members={boardMembers}
                   placeholder="Add a board note"
-                  dropdownPlacement="top"
+                  dropdownPlacement="bottom"
                   dropdownMaxHeightClassName="max-h-32"
                   className={`min-h-[44px] flex-1 ${boardGlassInput}`}
                 />
-                <Button type="submit" className={`gap-1 ${boardGlassPill}`}>
+                <Button type="submit" material variant="ghost" className="shrink-0 gap-1 px-2 text-fs-action">
                   <Plus className="h-4 w-4" />
                   Add note
                 </Button>
@@ -123,12 +125,11 @@ export function BoardHeaderSection({
             </div>
           )}
 
-          <Button type="button" variant="secondary" className={boardGlassPill} onClick={onOpenArchivedLists}>
+          <Button type="button" variant="ghost" material onClick={onOpenArchivedLists}>
             Archived lists
           </Button>
-          <Link to="/boards">
-            <Button type="button" variant="ghost" className={boardGlassPill}>Back to boards</Button>
-          </Link>
+          {activity}
+          <Link className="fs-tool" to="/boards">Back to boards</Link>
         </div>
       </div>
       {error && (
@@ -140,14 +141,3 @@ export function BoardHeaderSection({
     </>
   );
 }
-
-
-
-
-
-
-
-
-
-
-

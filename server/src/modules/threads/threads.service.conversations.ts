@@ -624,6 +624,11 @@ export async function listChannelMembers(userId: string, conversationId: string)
     })
     .from(threadMembers)
     .innerJoin(users, eq(threadMembers.userId, users.id))
+    .innerJoin(workspaceMemberships, and(
+      eq(workspaceMemberships.userId, users.id),
+      eq(workspaceMemberships.workspaceId, getCurrentWorkspaceId()),
+      eq(workspaceMemberships.status, "active")
+    ))
     .where(eq(threadMembers.conversationId, conversationId))
     .orderBy(users.name);
 
@@ -782,9 +787,3 @@ export async function removeChannelMember(userId: string, conversationId: string
 
   return { id: memberId };
 }
-
-
-
-
-
-

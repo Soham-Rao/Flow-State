@@ -1,10 +1,12 @@
 import { useState } from "react";
 import { Eye, EyeOff } from "lucide-react";
 
-import { Input, type InputProps } from "@/components/ui/input";
+import { type InputProps } from "@/components/ui/input";
+import { TextField } from "@/components/ui/text-field";
 import { cn } from "@/lib/utils";
 
 interface PasswordInputProps extends Omit<InputProps, "type"> {
+  label: string;
   visibilityLabel?: string;
 }
 
@@ -13,13 +15,13 @@ export function PasswordInput({ className, visibilityLabel = "password", ...prop
 
   return (
     <div className="relative">
-      <Input {...props} type={visible ? "text" : "password"} className={cn("pr-10", className)} />
+      <TextField {...props} type={visible ? "text" : "password"} className={cn("pr-12", className)} />
       <button
         type="button"
         aria-label={`${visible ? "Hide" : "Show"} ${visibilityLabel}`}
         aria-pressed={visible}
         onClick={() => setVisible((current) => !current)}
-        className="absolute inset-y-0 right-0 flex w-10 items-center justify-center text-muted-foreground transition hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+        className="absolute bottom-0 right-0 flex h-11 w-11 items-center justify-center text-fs-muted transition hover:text-fs-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
       >
         {visible ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
       </button>
@@ -65,8 +67,8 @@ export function PasswordStrengthMeter({ password }: { password: string }): JSX.E
           />
         ))}
       </div>
-      <p className="text-xs text-muted-foreground">
-        Password strength: <span className="font-medium text-foreground">{strength.label}</span>
+      <p className="text-xs text-fs-muted">
+        Password strength: <span className="font-medium text-fs-ink">{strength.label}</span>
       </p>
     </div>
   );

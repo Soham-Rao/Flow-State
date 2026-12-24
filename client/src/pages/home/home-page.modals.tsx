@@ -1,10 +1,11 @@
+import * as Dialog from "@radix-ui/react-dialog";
 import type { FormEvent } from "react";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import type { AnnouncementAudience, AnnouncementAudienceOptions, AnnouncementDetail } from "@/types/announcements";
 import type { InviteSummary } from "@/types/invite";
-import { glassStrongClass, glassSubtleClass } from "@/pages/home/home-page.styles";
+import { glassInputClass, glassSubtleClass } from "@/pages/home/home-page.styles";
 
 const formatAnnouncementTime = (value: number): string => {
   return new Date(value).toLocaleString();
@@ -42,25 +43,21 @@ export function InviteStatusModal({
   if (!open) return null;
 
   return (
-    <div
-      className="fixed inset-0 z-40 flex items-start justify-center overflow-y-auto bg-black/40 p-3 sm:items-center sm:p-4"
-      onMouseDown={(event) => {
-        if (event.target === event.currentTarget) {
-          onClose();
-        }
-      }}
-    >
-      <Card className={`w-[min(100%,48rem)] max-h-[calc(100dvh-1.5rem)] overflow-hidden ${glassStrongClass} bg-white/60 border-white/60 sm:max-h-[calc(100dvh-2rem)]`} onMouseDown={(event) => event.stopPropagation()}>
-        <CardHeader className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+    <Dialog.Root open onOpenChange={next => { if (!next) onClose(); }}>
+      <Dialog.Portal>
+        <Dialog.Overlay data-fs-surface="scrim" className="fixed inset-0 z-[65] grid place-items-center p-3">
+          <Dialog.Content data-fs-surface="floating" style={{maxWidth: "48rem"}}
+            className="work-panel flex max-h-[calc(100dvh-1.5rem)] w-full min-w-0 flex-col overflow-hidden rounded-2xl border border-fs-divider">
+        <CardHeader className="flex flex-row items-center justify-between gap-2">
           <div>
-            <CardTitle>Invite status</CardTitle>
-            <CardDescription>Track pending and completed invitations.</CardDescription>
+            <Dialog.Title asChild><CardTitle>Invite status</CardTitle></Dialog.Title>
+            <Dialog.Description asChild><CardDescription>Track pending and completed invitations.</CardDescription></Dialog.Description>
           </div>
-          <Button type="button" variant="ghost" onClick={onClose}>
+          <Button material type="button" variant="ghost" className="shrink-0" onClick={onClose}>
             Close
           </Button>
         </CardHeader>
-        <CardContent className="space-y-4 max-h-[70vh] overflow-y-auto pr-2">
+        <CardContent className="space-y-4 max-h-[70vh] overflow-y-auto overscroll-contain">
           {[
             { label: "Pending", items: pendingInvites },
             { label: "Accepted", items: acceptedInvites },
@@ -87,7 +84,7 @@ export function InviteStatusModal({
                         </p>
                       </div>
                       <div className="flex flex-wrap items-center gap-2">
-                        <Button
+                        <Button material
                           type="button"
                           size="sm"
                           variant="secondary"
@@ -96,12 +93,12 @@ export function InviteStatusModal({
                           {copiedInviteId === invite.id ? "Copied" : "Copy link"}
                         </Button>
                         {canShare && (
-                          <Button type="button" size="sm" variant="ghost" onClick={() => { void onShareInvite(invite.inviteUrl); }}>
+                          <Button material type="button" size="sm" variant="ghost" onClick={() => { void onShareInvite(invite.inviteUrl); }}>
                             Share
                           </Button>
                         )}
                         {section.label === "Pending" && (
-                          <Button
+                          <Button material
                             type="button"
                             size="sm"
                             variant="ghost"
@@ -119,8 +116,10 @@ export function InviteStatusModal({
             </div>
           ))}
         </CardContent>
-      </Card>
-    </div>
+          </Dialog.Content>
+        </Dialog.Overlay>
+      </Dialog.Portal>
+    </Dialog.Root>
   );
 }
 
@@ -162,28 +161,24 @@ export function AnnouncementComposeModal({
   if (!open) return null;
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-slate-900/20 p-3 sm:items-center sm:p-4 dark:bg-black/55"
-      onMouseDown={(event) => {
-        if (event.target === event.currentTarget) {
-          onClose();
-        }
-      }}
-    >
-      <Card className={`w-[min(100%,64rem)] max-h-[calc(100dvh-1.5rem)] overflow-hidden ${glassStrongClass} bg-white/60 border-white/70 shadow-[0_24px_70px_rgba(15,23,42,0.12)] sm:max-h-[calc(100dvh-2rem)] dark:!bg-black/45 dark:!border-white/20 dark:text-white/95 dark:!backdrop-blur-2xl`} onMouseDown={(event) => event.stopPropagation()}>
-        <CardHeader className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+    <Dialog.Root open onOpenChange={next => { if (!next) onClose(); }}>
+      <Dialog.Portal>
+        <Dialog.Overlay data-fs-surface="scrim" className="fixed inset-0 z-[65] grid place-items-center p-3">
+          <Dialog.Content data-fs-surface="floating" style={{maxWidth: "64rem"}}
+            className="work-panel flex max-h-[calc(100dvh-1.5rem)] w-full min-w-0 flex-col overflow-hidden rounded-2xl border border-fs-divider">
+        <CardHeader className="flex flex-row items-center justify-between gap-2">
           <div>
-            <CardTitle>New announcement</CardTitle>
-            <CardDescription>Write a workspace-wide update.</CardDescription>
+            <Dialog.Title asChild><CardTitle>New announcement</CardTitle></Dialog.Title>
+            <Dialog.Description asChild><CardDescription>Write a workspace-wide update.</CardDescription></Dialog.Description>
           </div>
-          <Button type="button" variant="ghost" onClick={onClose}>
+          <Button material type="button" variant="ghost" className="shrink-0" onClick={onClose}>
             Close
           </Button>
         </CardHeader>
-        <CardContent className="max-h-[calc(100dvh-9rem)] overflow-y-auto pr-2">
+        <CardContent className="min-h-0 overflow-y-auto overscroll-contain">
           <form className="space-y-4" onSubmit={onSend}>
             {error && (
-              <p className="rounded-md border border-destructive/20 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+              <p role="alert" className="rounded-md border border-destructive/20 bg-destructive/10 px-3 py-2 text-xs text-destructive">
                 {error}
               </p>
             )}
@@ -193,13 +188,13 @@ export function AnnouncementComposeModal({
                 value={subject}
                 onChange={(event) => onSubjectChange(event.target.value)}
                 placeholder="Announcement subject"
-                className="bg-white/50 border-white/60 text-slate-900 placeholder:text-slate-500 backdrop-blur-md dark:!bg-black/35 dark:!border-white/20 dark:text-white/95 dark:placeholder:text-white/60"
+                className={glassInputClass}
               />
             </label>
             <label className="grid gap-1 text-sm font-medium">
               Body
               <textarea
-                className="min-h-[140px] rounded-lg border border-white/60 bg-white/50 px-3 py-2 text-sm text-slate-900 outline-none placeholder:text-slate-500 backdrop-blur-md dark:!border-white/20 dark:!bg-black/35 dark:text-white/95 dark:placeholder:text-white/60"
+                className="fs-focus min-h-32 rounded-xl border border-fs-edge bg-fs-reading p-3 text-base"
                 value={body}
                 onChange={(event) => onBodyChange(event.target.value)}
                 placeholder="Write your announcement..."
@@ -213,7 +208,7 @@ export function AnnouncementComposeModal({
               <label className="flex items-center gap-2 text-sm">
                 <input
                   type="checkbox"
-                  className="h-4 w-4 accent-primary"
+                  className="fs-focus entry-consent h-5 w-5 shrink-0"
                   checked={audience.sendToAll}
                   onChange={(event) =>
                     onAudienceChange({
@@ -233,16 +228,16 @@ export function AnnouncementComposeModal({
               {options && (
                 <div className="grid gap-3 md:grid-cols-2">
                   <div className={`rounded-md p-2 ${glassSubtleClass}`}>
-                    <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-muted-foreground">Include roles</p>
-                    <div className="mt-2 space-y-1 max-h-32 overflow-y-auto pr-1">
+                    <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">Include roles</p>
+                    <div className="mt-2 space-y-1 max-h-44 overflow-y-auto pr-1">
                       {options.roles.length === 0 && (
                         <p className="text-[11px] text-muted-foreground">No roles available.</p>
                       )}
                       {options.roles.map((role) => (
-                        <label key={role.id} className="flex items-center gap-2 text-xs">
+                        <label key={role.id} className="flex items-center gap-2 text-sm">
                           <input
                             type="checkbox"
-                            className="h-3.5 w-3.5 accent-primary"
+                            className="fs-focus entry-consent h-5 w-5 shrink-0"
                             checked={audience.includeRoleIds.includes(role.id)}
                             onChange={() => toggleRoleAudience(role.id, "include")}
                           />
@@ -253,16 +248,16 @@ export function AnnouncementComposeModal({
                     </div>
                   </div>
                   <div className={`rounded-md p-2 ${glassSubtleClass}`}>
-                    <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-muted-foreground">Exclude roles</p>
-                    <div className="mt-2 space-y-1 max-h-32 overflow-y-auto pr-1">
+                    <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">Exclude roles</p>
+                    <div className="mt-2 space-y-1 max-h-44 overflow-y-auto pr-1">
                       {options.roles.length === 0 && (
                         <p className="text-[11px] text-muted-foreground">No roles available.</p>
                       )}
                       {options.roles.map((role) => (
-                        <label key={role.id} className="flex items-center gap-2 text-xs">
+                        <label key={role.id} className="flex items-center gap-2 text-sm">
                           <input
                             type="checkbox"
-                            className="h-3.5 w-3.5 accent-primary"
+                            className="fs-focus entry-consent h-5 w-5 shrink-0"
                             checked={audience.excludeRoleIds.includes(role.id)}
                             onChange={() => toggleRoleAudience(role.id, "exclude")}
                           />
@@ -277,16 +272,16 @@ export function AnnouncementComposeModal({
               {options && (
                 <div className="grid gap-3 md:grid-cols-2">
                   <div className={`rounded-md p-2 ${glassSubtleClass}`}>
-                    <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-muted-foreground">Include teammates</p>
+                    <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">Include teammates</p>
                     <div className="mt-2 space-y-1 max-h-36 overflow-y-auto pr-1">
                       {options.users.length === 0 && (
                         <p className="text-[11px] text-muted-foreground">No teammates available.</p>
                       )}
                       {options.users.map((person) => (
-                        <label key={person.id} className="flex items-center gap-2 text-xs">
+                        <label key={person.id} className="flex items-center gap-2 text-sm">
                           <input
                             type="checkbox"
-                            className="h-3.5 w-3.5 accent-primary"
+                            className="fs-focus entry-consent h-5 w-5 shrink-0"
                             checked={audience.includeUserIds.includes(person.id)}
                             onChange={() => toggleIncludeUser(person.id)}
                           />
@@ -297,16 +292,16 @@ export function AnnouncementComposeModal({
                     </div>
                   </div>
                   <div className={`rounded-md p-2 ${glassSubtleClass}`}>
-                    <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-muted-foreground">Exclude teammates</p>
+                    <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">Exclude teammates</p>
                     <div className="mt-2 space-y-1 max-h-36 overflow-y-auto pr-1">
                       {options.users.length === 0 && (
                         <p className="text-[11px] text-muted-foreground">No teammates available.</p>
                       )}
                       {options.users.map((person) => (
-                        <label key={person.id} className="flex items-center gap-2 text-xs">
+                        <label key={person.id} className="flex items-center gap-2 text-sm">
                           <input
                             type="checkbox"
-                            className="h-3.5 w-3.5 accent-primary"
+                            className="fs-focus entry-consent h-5 w-5 shrink-0"
                             checked={audience.excludeUserIds.includes(person.id)}
                             onChange={() => toggleExcludeUser(person.id)}
                           />
@@ -320,17 +315,19 @@ export function AnnouncementComposeModal({
               )}
             </div>
             <div className="flex items-center justify-end gap-2">
-              <Button type="button" variant="ghost" onClick={onClose}>
+              <Button material type="button" variant="ghost" className="shrink-0" onClick={onClose}>
                 Cancel
               </Button>
-              <Button type="submit" disabled={sending}>
+              <Button material type="submit" disabled={sending}>
                 {sending ? "Sending..." : "Send announcement"}
               </Button>
             </div>
           </form>
         </CardContent>
-      </Card>
-    </div>
+          </Dialog.Content>
+        </Dialog.Overlay>
+      </Dialog.Portal>
+    </Dialog.Root>
   );
 }
 
@@ -344,39 +341,30 @@ export function AnnouncementViewModal({
   if (!announcement) return null;
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-slate-900/20 p-3 sm:items-center sm:p-4 dark:bg-black/55"
-      onMouseDown={(event) => {
-        if (event.target === event.currentTarget) {
-          onClose();
-        }
-      }}
-    >
-      <Card className={`w-[min(100%,42rem)] max-h-[calc(100dvh-1.5rem)] overflow-hidden ${glassStrongClass} bg-white/60 border-white/60 sm:max-h-[calc(100dvh-2rem)]`} onMouseDown={(event) => event.stopPropagation()}>
-        <CardHeader className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+    <Dialog.Root open onOpenChange={next => { if (!next) onClose(); }}>
+      <Dialog.Portal>
+        <Dialog.Overlay data-fs-surface="scrim" className="fixed inset-0 z-[65] grid place-items-center p-3">
+          <Dialog.Content data-fs-surface="floating" style={{maxWidth: "42rem"}}
+            className="work-panel flex max-h-[calc(100dvh-1.5rem)] w-full min-w-0 flex-col overflow-hidden rounded-2xl border border-fs-divider">
+        <CardHeader className="flex flex-row items-center justify-between gap-2">
           <div>
-            <CardTitle>{announcement.subject}</CardTitle>
-            <CardDescription>
+            <Dialog.Title asChild><CardTitle>{announcement.subject}</CardTitle></Dialog.Title>
+            <Dialog.Description asChild><CardDescription>
               From {getAnnouncementAuthorLabel(announcement)} • {formatAnnouncementTime(announcement.createdAt)}
-            </CardDescription>
+            </CardDescription></Dialog.Description>
           </div>
-          <Button type="button" variant="ghost" onClick={onClose}>
+          <Button material type="button" variant="ghost" className="shrink-0" onClick={onClose}>
             Close
           </Button>
         </CardHeader>
-        <CardContent className="max-h-[calc(100dvh-9rem)] space-y-4 overflow-y-auto pr-2">
+        <CardContent className="min-h-0 space-y-4 overflow-y-auto overscroll-contain">
           <div className={`rounded-md p-4 ${glassSubtleClass}`}>
-            <p className="whitespace-pre-wrap text-sm text-foreground">{announcement.body}</p>
+            <p className="whitespace-pre-wrap text-base leading-relaxed text-foreground">{announcement.body}</p>
           </div>
         </CardContent>
-      </Card>
-    </div>
+          </Dialog.Content>
+        </Dialog.Overlay>
+      </Dialog.Portal>
+    </Dialog.Root>
   );
 }
-
-
-
-
-
-
-

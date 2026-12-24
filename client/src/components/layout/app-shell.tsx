@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Bell, Building2, Check, ChevronDown, Command, LayoutDashboard, ListTodo, LogOut, MessageCircle, MessageSquareText, Settings, Sliders, Timer, User } from "lucide-react";
-import { NavLink, useLocation, useNavigate } from "react-router-dom";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { Menu, X, Layers, CircleHelp, Building2, Check, ChevronDown, LayoutDashboard, ListTodo, LogOut, MessageCircle, MessageSquareText, Settings, Timer, User } from "lucide-react";
+import { Link, NavLink, useLocation, useNavigate } from "react-router-dom";
 
-import { Button } from "@/components/ui/button";
-import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import * as Dialog from "@radix-ui/react-dialog";
+import * as MenuRoot from "@radix-ui/react-dropdown-menu";
+import { MaterialConfirmDialog } from "@/components/ui/material-dialog";
 import { FocusTimerAlarmManager } from "@/components/focus/focus-timer-alarm-manager";
 import { hasUserPermission } from "@/lib/permissions";
 import { useAuthStore } from "@/stores/auth-store";
@@ -36,15 +37,6 @@ const navItems = [
   { to: "/focus", label: "Focus", icon: Timer }
 ];
 
-const accountItems = [
-  { to: "/settings/profile", label: "Profile", icon: User }
-];
-
-const settingsItems = [
-  { to: "/settings/general", label: "General", icon: Settings },
-  { to: "/settings/advanced", label: "Advanced", icon: Sliders }
-];
-
 export function AppShell({ children }: AppShellProps): JSX.Element {
   const user = useAuthStore((state) => state.user);
   const logout = useAuthStore((state) => state.logout);
@@ -59,6 +51,7 @@ export function AppShell({ children }: AppShellProps): JSX.Element {
   const [hasChannelNavAccess, setHasChannelNavAccess] = useState(false);
   const [bugInboxCount, setBugInboxCount] = useState<number | null>(null);
   const workspacePresence = usePresenceStore((state) => state.workspace);
+  const userId = user?.id;
   const connectSocket = useSocketStore((state) => state.connect);
   const disconnectSocket = useSocketStore((state) => state.disconnect);
   const subscribeThreadEvents = useSocketStore((state) => state.subscribeThreadEvents);
@@ -173,7 +166,7 @@ export function AppShell({ children }: AppShellProps): JSX.Element {
   }, [user, subscribeThreadEvents, refreshThreadCounts]);
 
   useEffect(() => {
-    if (!user) {
+    if (!userId) {
       disconnectSocket();
       return;
     }
@@ -182,7 +175,7 @@ export function AppShell({ children }: AppShellProps): JSX.Element {
     return () => {
       disconnectSocket();
     };
-  }, [user, connectSocket, disconnectSocket]);
+  }, [userId, connectSocket, disconnectSocket]);
 
   const navigate = useNavigate();
   const location = useLocation();
@@ -196,456 +189,168 @@ export function AppShell({ children }: AppShellProps): JSX.Element {
     return true;
   }), [canViewBoards, user?.role]);
 
-  const menuRef = useRef<HTMLDivElement | null>(null);
-  const workspaceMenuRef = useRef<HTMLDivElement | null>(null);
-  const [menuOpen, setMenuOpen] = useState(false);
-  const [workspaceMenuOpen, setWorkspaceMenuOpen] = useState(false);
+  const [alarmOpen, setAlarmOpen] = useState(false);
+  const [drawer, setDrawer] = useState(false);
+  const [logoutOpen, setLogoutOpen] = useState(false);
   const [threadsOpen, setThreadsOpen] = useState(true);
+  const displayName = user?.displayName || user?.username || "Teammate";
+  const roles = user?.assignedRoles?.length ? user.assignedRoles.map(role => role.name) : [user?.role];
+  const activeTab = new URLSearchParams(location.search).get("tab") === "channels" ? "channels" : "dms";
+  const notice = alarmOpen || permissionErrorMessage !== null || feedbackDialog !== null || logoutOpen;
 
-  const displayName = useMemo(() => {
-    return user?.displayName || user?.username || "Teammate";
-  }, [user]);
-
-  const roleBadges = useMemo(() => {
-    const assigned = user?.assignedRoles ?? [];
-    if (assigned.length > 0) {
-      return assigned;
-    }
-    return [{ id: user?.role ?? "guest", name: (user?.role ?? "guest").toUpperCase(), color: "#64748b" }];
-  }, [user]);
-
-  const threadsTab = useMemo(() => {
-    const tab = new URLSearchParams(location.search).get("tab");
-    return tab === "channels" ? "channels" : "dms";
-  }, [location.search]);
-
-  const isThreadsPath = location.pathname === "/threads";
-
+  useEffect(() => { setDrawer(false); }, [location.key, notice]);
   useEffect(() => {
-    if (!menuOpen && !workspaceMenuOpen) {
-      return;
-    }
+    if (!drawer) return;
+    const wide = window.matchMedia("(min-width: 1024px)");
+    const close = () => { if (wide.matches) setDrawer(false); };
+    wide.addEventListener("change", close);
+    return () => wide.removeEventListener("change", close);
+  }, [drawer]);
 
-    const handleClick = (event: MouseEvent) => {
-      const target = event.target as Node | null;
-      if (!target || !menuRef.current?.contains(target)) {
-        setMenuOpen(false);
-      }
-      if (!target || !workspaceMenuRef.current?.contains(target)) {
-        setWorkspaceMenuOpen(false);
-      }
-    };
-
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        setMenuOpen(false);
-        setWorkspaceMenuOpen(false);
-      }
-    };
-
-    document.addEventListener("mousedown", handleClick);
-    document.addEventListener("keydown", handleKeyDown);
-    return () => {
-      document.removeEventListener("mousedown", handleClick);
-      document.removeEventListener("keydown", handleKeyDown);
-    };
-  }, [menuOpen, workspaceMenuOpen]);
-
-  const onLogout = async (): Promise<void> => {
-    await logout();
-    navigate("/login");
-  };
+  const navigation = (
+    <nav aria-label="Main navigation" className="fs-nav" onClick={event => {
+      if ((event.target as Element).closest("a")) setDrawer(false);
+    }}>
+      <div className="flex items-center justify-between pb-5">
+        <Link to="/" className="flex items-center gap-2 px-2 text-lg font-semibold tracking-tight">
+          <span className="grid h-8 w-8 place-items-center rounded-xl bg-fs-action text-fs-on-action"><Layers size={19}/></span>
+          FlowState
+        </Link>
+        {drawer && <Dialog.Close aria-label="Close navigation" className="fs-tool lg:hidden"><X size={18}/></Dialog.Close>}
+      </div>
+      {visibleNavItems.map(({ to, label, icon: Icon }) => (
+        <NavLink key={to} className="fs-link" to={to}>
+          <Icon/>{label}
+          {to === "/boards" && <span className="ml-auto flex gap-1">
+            <Count value={boardMentionCount} label="mentions"/>
+            <Count value={assignmentBadgeCount} label="assignments"/>
+          </span>}
+        </NavLink>
+      ))}
+      {canViewThreads && <>
+        <button type="button" className="fs-group" aria-expanded={threadsOpen} onClick={() => setThreadsOpen(!threadsOpen)}>
+          Threads <ChevronDown size={15} className={threadsOpen ? "" : "-rotate-90"}/>
+        </button>
+        {threadsOpen && (["dms","channels"] as const).map(tab => {
+          const direct = tab === "dms";
+          if (direct ? !hasUserPermission(user,"dm_read") : !hasChannelNavAccess && !hasUserPermission(user,"channel_read")) return null;
+          return <Link key={tab} className="fs-link" to={"/threads?tab=" + tab}
+            aria-current={location.pathname === "/threads" && activeTab === tab ? "page" : undefined}>
+            {direct ? <MessageCircle/> : <MessageSquareText/>}{direct ? "DMs" : "Channels"}
+            {threadBadgeMode !== "never" && <Count value={threadCounts[tab]} label="unread"/>}
+          </Link>;
+        })}
+      </>}
+      <p className="fs-group">Account</p>
+      <NavLink className="fs-link" to={canViewSettings ? "/settings" : "/settings/profile"}>
+        {canViewSettings ? <Settings/> : <User/>}{canViewSettings ? "Settings" : "Profile"}
+        {canViewSettings && <Count value={bugInboxCount ?? 0} label="open reports"/>}
+      </NavLink>
+      <NavLink to="/help" className="fs-link mt-auto"><CircleHelp/>Help center</NavLink>
+    </nav>
+  );
 
   return (
     <>
-      <FocusTimerAlarmManager />
-      <ConfirmDialog
-      open={permissionErrorMessage !== null}
-      title="Permission denied"
-      description={permissionErrorMessage ?? "You do not have permission to perform this action."}
-      confirmLabel="OK"
-      overlayClassName="z-[200]"
-      showCancel={false}
-      onCancel={clearPermissionError}
-      onConfirm={clearPermissionError}
-    />
-    <ConfirmDialog
-      open={feedbackDialog !== null}
-      title={feedbackDialog?.title ?? "Notice"}
-      description={feedbackDialog?.description ?? ""}
-      confirmLabel={feedbackDialog?.confirmLabel ?? "OK"}
-      overlayClassName="z-[210]"
-      showCancel={false}
-      onCancel={clearFeedbackDialog}
-      onConfirm={() => {
-        const nextAction = feedbackDialog?.onConfirm;
-        clearFeedbackDialog();
-        nextAction?.();
-      }}
-    />
-    <div className="min-h-screen bg-[radial-gradient(900px_circle_at_top_left,rgba(45,212,191,0.55),transparent_60%),radial-gradient(800px_circle_at_bottom_right,rgba(99,102,241,0.5),transparent_60%),radial-gradient(700px_circle_at_top_right,rgba(251,191,36,0.35),transparent_65%),linear-gradient(135deg,#f8fafc,#eef2ff)] dark:bg-[radial-gradient(900px_circle_at_top_left,rgba(99,102,241,0.32),transparent_58%),radial-gradient(800px_circle_at_bottom_right,rgba(16,185,129,0.28),transparent_60%),radial-gradient(700px_circle_at_top_right,rgba(236,72,153,0.25),transparent_62%),linear-gradient(135deg,#0a0f1f,#030712)]">
-      <div className="group/sidebar">
-        <div className="hidden lg:block fixed inset-y-0 left-0 z-40 w-3" />
-        <aside className="max-h-[100dvh] overflow-y-auto overscroll-contain border-b border-white/30 bg-white/14 px-4 py-4 text-slate-900 backdrop-blur-xl lg:fixed lg:top-0 lg:left-0 lg:z-50 lg:h-[100dvh] lg:w-[280px] lg:-translate-x-full lg:border-b-0 lg:border-r lg:border-white/30 lg:px-6 lg:py-6 lg:transition-transform lg:duration-200 lg:group-hover/sidebar:translate-x-0 dark:border-white/18 dark:bg-white/6 dark:text-white/90">
-        <div className="mb-6 flex items-center justify-between lg:mb-8">
-          <NavLink to="/" className="text-xl font-bold tracking-tight text-slate-900 dark:text-white">
-            FlowState
-          </NavLink>
-          <Button variant="secondary" size="sm" className="gap-2 border border-black/10 bg-white/70 text-slate-900 hover:bg-white/80 dark:border-white/20 dark:bg-white/10 dark:text-white/90 dark:hover:bg-white/14">
-            <Command className="h-4 w-4" />
-            Cmd+K
-          </Button>
-        </div>
-
-        <nav className="grid gap-2">
-          {visibleNavItems.map(({ to, label, icon: Icon }) => (
-            <NavLink
-              key={label}
-              to={to}
-              className={({ isActive }) =>
-                `flex items-center justify-between gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors ${
-                  isActive
-                    ? "bg-black/5 text-slate-900 dark:bg-white/15 dark:text-white"
-                    : "text-slate-700 hover:bg-black/5 hover:text-slate-900 dark:text-white/70 dark:hover:bg-white/10 dark:hover:text-white"
-                }`
-              }
-            >
-              <span className="flex items-center gap-3">
-                <Icon className="h-4 w-4" />
-                {label}
-              </span>
-                            {label === "Boards" && (boardMentionCount > 0 || assignmentBadgeCount > 0) && (
-                <span className="flex items-center gap-1">
-                  {boardMentionCount > 0 && (
-                    <span className="rounded-full bg-rose-500/90 px-2 py-0.5 text-[10px] font-semibold text-white">
-                      {boardMentionCount}
-                    </span>
-                  )}
-                  {assignmentBadgeCount > 0 && (
-                    <span className="rounded-full bg-sky-500/90 px-2 py-0.5 text-[10px] font-semibold text-white">
-                      {assignmentBadgeCount}
-                    </span>
-                  )}
-                </span>
-              )}            </NavLink>
-          ))}
-        </nav>
-
-        {canViewThreads && (
-        <div className="mt-8">
-          <button
-            type="button"
-            onClick={() => setThreadsOpen((open) => !open)}
-            className="flex w-full items-center justify-between rounded-lg px-2 py-1 text-left text-xs font-semibold uppercase tracking-[0.2em] text-slate-500 transition hover:text-slate-900 dark:text-white/60 dark:hover:text-white"
-          >
-            <span>Threads</span>
-            <ChevronDown className={`h-4 w-4 transition ${threadsOpen ? "" : "-rotate-90"}`} />
-          </button>
-          {threadsOpen && (
-            <nav className="mt-2 grid gap-1">
-              <NavLink
-                to="/threads?tab=dms"
-                className={() =>
-                  `flex items-center justify-between rounded-lg px-3 py-2 text-sm font-medium transition-colors ${
-                    isThreadsPath && threadsTab === "dms"
-                      ? "bg-black/5 text-slate-900 dark:bg-white/15 dark:text-white"
-                      : "text-slate-700 hover:bg-black/5 hover:text-slate-900 dark:text-white/70 dark:hover:bg-white/10 dark:hover:text-white"
-                  }`
-                }
-              >
-                <span className="flex items-center gap-3">
-                  <MessageCircle className="h-4 w-4" />
-                  DMs
-                </span>
-                {threadCounts.dms > 0 && threadBadgeMode !== "never" && (
-                  <span className="rounded-full bg-rose-500/90 px-2 py-0.5 text-[10px] font-semibold text-white">
-                    {threadCounts.dms}
-                  </span>
-                )}
-              </NavLink>
-              <NavLink
-                to="/threads?tab=channels"
-                className={() =>
-                  `flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors ${
-                    isThreadsPath && threadsTab === "channels"
-                      ? "bg-black/5 text-slate-900 dark:bg-white/15 dark:text-white"
-                      : "text-slate-700 hover:bg-black/5 hover:text-slate-900 dark:text-white/70 dark:hover:bg-white/10 dark:hover:text-white"
-                  }`
-                }
-              >
-                <MessageSquareText className="h-4 w-4" />
-                Channels
-                {threadCounts.channels > 0 && threadBadgeMode !== "never" && (
-                  <span className="rounded-full bg-rose-500/90 px-2 py-0.5 text-[10px] font-semibold text-white">
-                    {threadCounts.channels}
-                  </span>
-                )}
-              </NavLink>
-            </nav>
-          )}
-        </div>
-        )}
-
-        <div className="mt-8">
-          <p className="mb-2 text-xs font-semibold uppercase tracking-[0.2em] text-slate-500 dark:text-white/60">
-            Account
-          </p>
-          <nav className="grid gap-2">
-            {accountItems.map(({ to, label, icon: Icon }) => (
-              <NavLink
-                key={label}
-                to={to}
-                className={({ isActive }) =>
-                  `flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors ${
-                    isActive
-                      ? "bg-black/5 text-slate-900 dark:bg-white/15 dark:text-white"
-                      : "text-slate-700 hover:bg-black/5 hover:text-slate-900 dark:text-white/70 dark:hover:bg-white/10 dark:hover:text-white"
-                  }`
-                }
-              >
-                <Icon className="h-4 w-4" />
-                {label}
-              </NavLink>
-            ))}
-          </nav>
-        </div>
-
-        {canViewSettings && (
-          <div className="mt-8">
-            <p className="mb-2 text-xs font-semibold uppercase tracking-[0.2em] text-slate-500 dark:text-white/60">
-              Settings
-            </p>
-            <nav className="grid gap-2">
-              {settingsItems.map(({ to, label, icon: Icon }) => (
-                <NavLink
-                  key={label}
-                  to={to}
-                  className={({ isActive }) =>
-                    `flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors ${
-                      isActive
-                        ? "bg-black/5 text-slate-900 dark:bg-white/15 dark:text-white"
-                        : "text-slate-700 hover:bg-black/5 hover:text-slate-900 dark:text-white/70 dark:hover:bg-white/10 dark:hover:text-white"
-                    }`
-                  }
-                >
-                  <Icon className="h-4 w-4" />
-                  {label}
-                  {label === "Advanced" && (bugInboxCount ?? 0) > 0 && (
-                    <span className="ml-auto rounded-full bg-amber-500/90 px-2 py-0.5 text-[10px] font-semibold text-white">
-                      {bugInboxCount}
-                    </span>
-                  )}
-                </NavLink>
-              ))}
-            </nav>
-          </div>
-        )}
-      </aside>
+      <FocusTimerAlarmManager onActiveChange={setAlarmOpen}/>
+      <MaterialConfirmDialog open={!alarmOpen && permissionErrorMessage !== null} title="Permission denied"
+        description={permissionErrorMessage ?? ""} confirmLabel="OK" showCancel={false}
+        overlayClassName="z-[68]" onCancel={clearPermissionError} onConfirm={clearPermissionError}/>
+      <MaterialConfirmDialog open={!alarmOpen && feedbackDialog !== null && permissionErrorMessage === null}
+        title={feedbackDialog?.title ?? "Notice"} description={feedbackDialog?.description ?? ""}
+        confirmLabel={feedbackDialog?.confirmLabel ?? "OK"} showCancel={false} overlayClassName="z-[67]"
+        onCancel={() => { if (!feedbackDialog?.onConfirm) clearFeedbackDialog(); }} onConfirm={() => {
+          const nextAction = feedbackDialog?.onConfirm;
+          clearFeedbackDialog();
+          nextAction?.();
+        }}/>
+      <MaterialConfirmDialog open={!alarmOpen && logoutOpen && !feedbackDialog && permissionErrorMessage === null}
+        title="Log out of FlowState?" description="You’ll need to sign in again to access your workspaces."
+        initialFocus="cancel" confirmLabel="Log out" overlayClassName="z-[66]"
+        onCancel={() => setLogoutOpen(false)} onConfirm={async () => {
+          setLogoutOpen(false);
+          await logout();
+          navigate("/login");
+        }}/>
+      <div data-fs-surface="canvas" className="fs-shell min-h-screen lg:pl-56">
+        <aside data-fs-surface="glass" className="fixed inset-y-0 left-0 z-30 hidden w-56 overflow-y-auto border-r border-fs-divider lg:block">
+          {!drawer && navigation}
+        </aside>
+        <main className="flex min-h-screen min-w-0 flex-col overflow-x-clip">
+          <header data-fs-surface="glass" className="sticky top-0 z-30 flex h-14 shrink-0 items-center gap-1 border-b border-fs-divider px-2 sm:px-4">
+            <Dialog.Root open={drawer} onOpenChange={setDrawer}>
+              <Dialog.Trigger aria-label="Open navigation" className="fs-tool lg:hidden"><Menu size={20}/></Dialog.Trigger>
+              <Dialog.Portal>
+                <Dialog.Overlay data-fs-surface="scrim" className="fixed inset-0 z-[62]"/>
+                <Dialog.Content data-fs-surface="glass" aria-describedby={undefined}
+                  className="fixed inset-y-0 left-0 z-[63] w-[min(86vw,19rem)] overflow-y-auto overscroll-contain text-fs-ink">
+                  <Dialog.Title className="sr-only">Navigation</Dialog.Title>
+                  {navigation}
+                </Dialog.Content>
+              </Dialog.Portal>
+            </Dialog.Root>
+            {activeWorkspace && <MenuRoot.Root>
+              <MenuRoot.Trigger className="fs-tool min-w-0" aria-label={"Active workspace: " + activeWorkspace.name}>
+                <Building2 size={17}/><span className="truncate">{activeWorkspace.name}</span><ChevronDown size={14}/>
+              </MenuRoot.Trigger>
+              <MenuRoot.Portal>
+                <MenuRoot.Content data-fs-surface="floating" aria-label="Switch workspace" className="fs-popup" align="start" collisionPadding={8} sideOffset={6}>
+                  <MenuRoot.Label>Workspaces</MenuRoot.Label>
+                  <MenuRoot.RadioGroup value={activeWorkspace.id} onValueChange={id => { if (id !== activeWorkspace.id) switchWorkspace(id); }}>
+                    {workspaces.map(space => <MenuRoot.RadioItem key={space.id} value={space.id}>
+                      <Building2 size={16}/>{space.name}<MenuRoot.ItemIndicator className="ml-auto"><Check size={16}/></MenuRoot.ItemIndicator>
+                    </MenuRoot.RadioItem>)}
+                  </MenuRoot.RadioGroup>
+                </MenuRoot.Content>
+              </MenuRoot.Portal>
+            </MenuRoot.Root>}
+            <div className="ml-auto"/>
+            {workspacePresence.length > 0 && <Dialog.Root>
+              <Dialog.Trigger aria-label={workspacePresence.length + " online"} className="fs-tool">
+                <span className="h-2 w-2 rounded-full bg-fs-success"/>{workspacePresence.length}<span className="hidden sm:inline">online</span>
+              </Dialog.Trigger>
+              <Dialog.Portal>
+                <Dialog.Overlay data-fs-surface="scrim" className="fixed inset-0 z-[62]"/>
+                <Dialog.Content data-fs-surface="floating" aria-describedby={undefined}
+                  className="fixed right-3 top-3 z-[63] max-h-[80dvh] w-[min(20rem,calc(100vw-1.5rem))] overflow-auto rounded-2xl border border-fs-divider p-3 text-fs-ink">
+                  <div className="flex items-center justify-between">
+                    <Dialog.Title className="px-2 text-sm font-semibold">Online now</Dialog.Title>
+                    <Dialog.Close className="fs-tool" aria-label="Close online list"><X size={18}/></Dialog.Close>
+                  </div>
+                  <ul>
+                    {workspacePresence.map(member => <li key={member.id} className="flex items-center gap-3 px-2 py-2 text-sm">
+                      <span aria-hidden="true" className="fs-avatar">{getInitials(member)}</span>
+                      <span className="min-w-0 break-words">{member.displayName || member.username || member.name || member.email}</span>
+                    </li>)}
+                  </ul>
+                </Dialog.Content>
+              </Dialog.Portal>
+            </Dialog.Root>}
+            <MenuRoot.Root>
+              <MenuRoot.Trigger className="fs-tool" aria-label={"Account: " + displayName}>
+                <span className="fs-avatar">{displayName.slice(0,1).toUpperCase()}</span>
+                <span className="hidden max-w-40 truncate sm:block">{displayName}</span><ChevronDown size={14}/>
+              </MenuRoot.Trigger>
+              <MenuRoot.Portal>
+                <MenuRoot.Content className="fs-popup" data-fs-surface="floating" align="end" collisionPadding={8} sideOffset={6}>
+                  <MenuRoot.Label>{displayName}<span className="block font-normal capitalize">{roles.join(", ")}</span></MenuRoot.Label>
+                  <MenuRoot.Item asChild><Link to="/settings/profile"><User/>Profile</Link></MenuRoot.Item>
+                  {canViewSettings && <MenuRoot.Item asChild><Link to="/settings/general"><Settings/>Settings</Link></MenuRoot.Item>}
+                  <MenuRoot.Item asChild><Link to="/help"><CircleHelp/>Help center</Link></MenuRoot.Item>
+                  <MenuRoot.Separator className="my-1 border-t border-fs-divider"/>
+                  <MenuRoot.Item disabled={isSubmitting} className="text-fs-danger" onSelect={() => setLogoutOpen(true)}><LogOut/>Log out</MenuRoot.Item>
+                </MenuRoot.Content>
+              </MenuRoot.Portal>
+            </MenuRoot.Root>
+          </header>
+          <section className="min-w-0 flex-1 px-4 pb-1 pt-1.5 lg:px-6 lg:pb-2 lg:pt-2">{children}</section>
+        </main>
       </div>
-
-      <main className="flex min-h-screen min-w-0 flex-col overflow-x-hidden">
-        <header className="sticky top-0 z-10 border-b border-white/30 bg-white/25 px-4 py-2 backdrop-blur-xl lg:px-6 dark:border-white/15 dark:bg-black/35 dark:backdrop-blur-2xl">
-          <div className="flex items-center justify-between gap-4">
-                        <div className="flex flex-wrap items-center gap-2 text-sm font-semibold text-slate-900 dark:text-white/90">
-              <span>{displayName}</span>
-              <div className="flex flex-wrap items-center gap-1.5">
-                {roleBadges.map((role) => (
-                  <span
-                    key={role.id}
-                    className="rounded-full border border-black/10 bg-black/5 px-2 py-0.5 text-[10px] font-semibold tracking-[0.14em] text-slate-700 dark:border-white/20 dark:bg-white/10 dark:text-white/80"
-                    style={{ borderColor: `${role.color}55`, color: role.color }}
-                  >
-                    {role.name.toUpperCase()}
-                  </span>
-                ))}
-              </div>
-            </div>
-
-            <div className="flex items-center gap-3">
-              {activeWorkspace && (
-                <div ref={workspaceMenuRef} className="relative">
-                  <button
-                    type="button"
-                    aria-label={`Active workspace: ${activeWorkspace.name}`}
-                    aria-haspopup="menu"
-                    aria-expanded={workspaceMenuOpen}
-                    onClick={() => setWorkspaceMenuOpen((open) => !open)}
-                    className="flex max-w-64 items-center gap-2 rounded-lg border border-white/35 bg-white/30 px-3 py-1.5 text-left text-slate-900 backdrop-blur-xl transition hover:border-white/60 hover:bg-white/40 dark:border-white/16 dark:bg-black/30 dark:text-white/90 dark:hover:bg-black/40"
-                  >
-                    <Building2 className="h-4 w-4 shrink-0 text-slate-500 dark:text-white/70" />
-                    <span className="truncate text-sm font-medium leading-tight">{activeWorkspace.name}</span>
-                    <ChevronDown className={`h-4 w-4 shrink-0 text-slate-500 transition dark:text-white/70 ${workspaceMenuOpen ? "rotate-180" : ""}`} />
-                  </button>
-
-                  {workspaceMenuOpen && (
-                    <div
-                      role="menu"
-                      aria-label="Switch workspace"
-                      className="absolute right-0 mt-2 w-72 max-w-[calc(100vw-2rem)] rounded-lg border border-white/45 bg-white/45 p-2 text-slate-900 shadow-xl backdrop-blur-2xl dark:border-white/16 dark:bg-black/40 dark:text-white/95"
-                    >
-                      <p className="px-3 pb-1.5 pt-1 text-[10px] font-semibold uppercase tracking-[0.2em] text-slate-500 dark:text-white/55">
-                        Workspaces
-                      </p>
-                      {workspaces.map((workspace) => {
-                        const isActive = workspace.id === activeWorkspace.id;
-                        return (
-                          <button
-                            key={workspace.id}
-                            type="button"
-                            role="menuitemradio"
-                            aria-checked={isActive}
-                            className={`flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-sm font-medium transition ${
-                              isActive
-                                ? "bg-black/5 text-slate-950 dark:bg-white/10 dark:text-white"
-                                : "hover:bg-black/5 dark:hover:bg-white/10"
-                            }`}
-                            onClick={() => {
-                              setWorkspaceMenuOpen(false);
-                              if (!isActive) switchWorkspace(workspace.id);
-                            }}
-                          >
-                            <Building2 className="h-4 w-4 shrink-0 text-slate-500 dark:text-white/65" />
-                            <span className="min-w-0 flex-1 truncate">{workspace.name}</span>
-                            {isActive && <Check className="h-4 w-4 shrink-0 text-teal-600 dark:text-teal-300" />}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
-              )}
-              {workspacePresence.length > 0 && (
-                <div className="flex items-center gap-2">
-                  <div className="flex -space-x-2">
-                    {workspacePresence.slice(0, 4).map((member) => (
-                      <div
-                        key={member.id}
-                        className="flex h-7 w-7 items-center justify-center rounded-full border border-black/10 bg-white/70 text-[10px] font-semibold text-slate-700 shadow-sm dark:border-white/20 dark:bg-black/20 dark:text-white/70"
-                        title={member.displayName ?? member.username ?? member.email}
-                      >
-                        {getInitials(member)}
-                      </div>
-                    ))}
-                    {workspacePresence.length > 4 && (
-                      <div className="flex h-7 w-7 items-center justify-center rounded-full border border-black/10 bg-white/70 text-[10px] font-semibold text-slate-700 shadow-sm dark:border-white/20 dark:bg-black/20 dark:text-white/70">
-                        +{workspacePresence.length - 4}
-                      </div>
-                    )}
-                  </div>
-                  <span className="text-[10px] font-semibold uppercase tracking-[0.2em] text-slate-500 dark:text-white/60">Online</span>
-                </div>
-              )}
-            </div>
-
-            <div className="flex items-center gap-2">
-              <div ref={menuRef} className="relative">
-                <button
-                  type="button"
-                  onClick={() => setMenuOpen((open) => !open)}
-                  className="flex items-center gap-2 rounded-lg border border-white/35 bg-white/30 px-3 py-1.5 text-right text-slate-900 backdrop-blur-xl transition hover:bg-white/40 hover:border-white/60 dark:border-white/16 dark:bg-black/30 dark:text-white/90 dark:hover:bg-black/40"
-                >
-                  <div>
-                    <p className="text-sm font-medium leading-tight">{displayName}</p>
-                  </div>
-                  <ChevronDown className="h-4 w-4 text-slate-500 dark:text-white/70" />
-                </button>
-
-                {menuOpen && (
-                  <div className="absolute right-0 mt-2 w-56 rounded-lg border border-white/45 bg-white/45 p-2 text-slate-900 shadow-xl backdrop-blur-2xl dark:border-white/16 dark:bg-black/40 dark:text-white/95">
-                    <button
-                      type="button"
-                      className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm font-medium hover:bg-black/5 dark:hover:bg-white/10"
-                      onClick={() => {
-                        setMenuOpen(false);
-                        navigate("/settings/profile");
-                      }}
-                    >
-                      <User className="h-4 w-4" />
-                      Profile
-                    </button>
-                    {canViewSettings && (
-                    <button
-                      type="button"
-                      className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm font-medium hover:bg-black/5 dark:hover:bg-white/10"
-                      onClick={() => {
-                        setMenuOpen(false);
-                        navigate("/settings/general");
-                      }}
-                    >
-                      <Settings className="h-4 w-4" />
-                      Settings
-                    </button>
-                    )}
-                    <button
-                      type="button"
-                      className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm font-medium hover:bg-black/5 dark:hover:bg-white/10"
-                      onClick={() => {
-                        setMenuOpen(false);
-                        navigate("/help");
-                      }}
-                    >
-                      <Bell className="h-4 w-4" />
-                      Help center
-                    </button>
-                    <div className="my-2 border-t border-black/10 dark:border-white/10" />
-                    <button
-                      type="button"
-                      className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm font-medium text-red-400 hover:bg-red-500/10"
-                      onClick={() => void onLogout()}
-                      disabled={isSubmitting}
-                    >
-                      <LogOut className="h-4 w-4" />
-                      Log out
-                    </button>
-                  </div>
-                )}
-              </div>
-
-              <Button variant="ghost" size="sm" className="gap-2 text-slate-700 hover:text-slate-900 hover:bg-black/5 dark:text-white/80 dark:hover:text-white dark:hover:bg-white/10">
-                <Bell className="h-4 w-4" />
-                Alerts
-              </Button>
-            </div>
-          </div>
-        </header>
-
-        <section className="min-w-0 flex-1 px-4 pb-1 pt-1.5 lg:px-6 lg:pb-2 lg:pt-2">{children}</section>
-      </main>
-    </div>
     </>
   );
 }
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+function Count({value, label}: { value: number; label: string }) {
+  if (!value) return null;
+  return <span className="fs-count" title={value + " " + label}>{value}<span className="sr-only"> {label}</span></span>;
+}

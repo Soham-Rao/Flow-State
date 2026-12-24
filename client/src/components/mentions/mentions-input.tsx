@@ -78,6 +78,7 @@ export function MentionsField({
   };
 
   const handleKeyDown = (event: React.KeyboardEvent<HTMLInputElement | HTMLTextAreaElement>): void => {
+    if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
     if (isOpen) {
       if (event.key === "ArrowDown") {
         event.preventDefault();
@@ -153,7 +154,7 @@ export function MentionsField({
   );
 
   return (
-    <div className="relative w-full">
+    <div className="relative w-full" data-mentions-open={isOpen || undefined}>
       {field}
       {isOpen && (
         <div className={cn(
@@ -193,6 +194,3 @@ export function MentionsField({
     </div>
   );
 }
-
-
-

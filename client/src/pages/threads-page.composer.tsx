@@ -1,5 +1,6 @@
+import { VoiceMeter } from "@/components/ui/voice-meter";
 import { AlertCircle, Mic, Paperclip, Send } from "lucide-react";
-import type { RefObject } from "react";
+import { useState, type RefObject } from "react";
 
 import { MentionsField } from "@/components/mentions/mentions-input";
 import { Button } from "@/components/ui/button";
@@ -10,6 +11,7 @@ import { formatDuration } from "./threads-page.utils";
 const THREAD_MESSAGE_CHARACTER_LIMIT = 5000;
 
 type ThreadComposerProps = {
+  reply?: boolean;
   inlineReplyTarget: ThreadMessageSummary | ThreadReplySummary | null;
   onCancelInlineReply: () => void;
   messageDraft: string;
@@ -23,9 +25,10 @@ type ThreadComposerProps = {
   onPickAttachments: () => void;
   sendError: string | null;
   recording: boolean;
+  recordingStream: MediaStream | null;
   recordingDuration: number;
   onCancelRecording: () => void;
-  onStopRecording: () => void;
+  onStopRecording: (action?: "pause" | "resume") => void;
   onStartRecording: () => void;
   sending: boolean;
   onSendMessage: () => void;
@@ -40,6 +43,7 @@ function isLengthError(message: string | null): boolean {
 export function ThreadComposer({
   inlineReplyTarget,
   onCancelInlineReply,
+  reply = false,
   messageDraft,
   onMessageDraftChange,
   mentionMembers,
@@ -51,6 +55,7 @@ export function ThreadComposer({
   onPickAttachments,
   sendError,
   recording,
+  recordingStream,
   recordingDuration,
   onCancelRecording,
   onStopRecording,
@@ -68,8 +73,27 @@ export function ThreadComposer({
       ? null
       : sendError;
 
+  const [paused, setPaused] = useState(false);
+  if (recording) return (
+    <div className="thread-compose voice-controls" data-reply={reply}>
+      <span role="timer" className="tabular-nums">
+        <span className={paused ? "voice-dot" : "voice-dot active"} />
+        {paused ? "Paused" : "Recording"} {formatDuration(recordingDuration)}
+        <VoiceMeter stream={recordingStream} paused={paused}/>
+      </span>
+      <div className="flex flex-wrap items-center gap-1">
+        <Button material variant="ghost" type="button" onClick={onCancelRecording}>Discard</Button>
+        <Button material variant="secondary" type="button" onClick={() => {
+          onStopRecording(paused ? "resume" : "pause");
+          setPaused(!paused);
+        }}>{paused ? "Resume" : "Pause"}</Button>
+        <Button material type="button" onClick={() => onStopRecording()}><Send size={15}/> Send voice</Button>
+      </div>
+    </div>
+  );
+
   return (
-    <div className="sticky bottom-0 rounded-xl border border-border/70 bg-background/90 p-3 backdrop-blur">
+    <div className="thread-compose" data-reply={reply}>
       {inlineReplyTarget && (
         <div className="mb-2 flex items-center justify-between rounded-md border border-border/70 bg-card/70 px-2.5 py-1 text-xs text-muted-foreground">
           <span>
@@ -91,11 +115,11 @@ export function ThreadComposer({
       )}
       <MentionsField
         multiline
-        rows={3}
+        rows={2}
         value={messageDraft}
         onChange={onMessageDraftChange}
         members={mentionMembers}
-        placeholder="Write a message..."
+        placeholder={reply ? "Write a reply..." : "Write a message..."}
         dropdownPlacement="top"
         onKeyDown={onMessageKeyDown}
       />
@@ -110,6 +134,7 @@ export function ThreadComposer({
               <button
                 type="button"
                 className="text-xs text-muted-foreground hover:text-foreground"
+                  aria-label={"Remove " + file.name}
                 onClick={() => onRemoveAttachment(index)}
               >
                 ✕
@@ -120,6 +145,7 @@ export function ThreadComposer({
       )}
       <input
         ref={fileInputRef}
+        aria-label={reply ? "Attach reply files" : "Attach message files"}
         type="file"
         multiple
         className="hidden"
@@ -134,7 +160,7 @@ export function ThreadComposer({
           </div>
         </div>
       )}
-      <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
+      <div className="thread-tools flex flex-wrap items-center justify-between gap-1">
         <div className="flex items-center gap-2 text-xs text-muted-foreground">
           <button
             type="button"
@@ -144,41 +170,17 @@ export function ThreadComposer({
             <Paperclip className="h-4 w-4" />
             Attachments
           </button>
-          {recording ? (
-            <div className="ml-3 flex items-center gap-2 text-xs text-rose-500">
-              <span className="h-2 w-2 animate-pulse rounded-full bg-rose-500" />
-              Recording {formatDuration(recordingDuration)}
-              <button
-                type="button"
-                className="ml-2 text-[11px] text-rose-500 hover:text-rose-400"
-                onClick={onCancelRecording}
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                className="ml-1 text-[11px] font-semibold text-rose-500 hover:text-rose-400"
-                onClick={onStopRecording}
-              >
-                Send
-              </button>
-            </div>
-          ) : (
-            <button
-              type="button"
-              className="ml-3 inline-flex items-center gap-2 text-xs text-muted-foreground hover:text-foreground"
-              onClick={onStartRecording}
-            >
-              <Mic className="h-4 w-4" />
-              Voice
-            </button>
-          )}
+          <button type="button" disabled={sending}
+            className="inline-flex items-center gap-2 disabled:opacity-50"
+            onClick={() => { setPaused(false); onStartRecording(); }}>
+            <Mic className="h-4 w-4" /> Voice
+          </button>
         </div>
         <div className="flex items-center gap-3">
           <span className={`text-xs ${isOverLimit ? "font-semibold text-rose-500" : remainingCharacters <= 500 ? "text-amber-500" : "text-muted-foreground"}`}>
             {normalizedLength} / {THREAD_MESSAGE_CHARACTER_LIMIT}
           </span>
-          <Button size="sm" onClick={onSendMessage} disabled={sending || isOverLimit}>
+          <Button material size="sm" onClick={onSendMessage} disabled={sending || isOverLimit || (!normalizedLength && !pendingAttachments.length)}>
             <Send className="mr-2 h-4 w-4" />
             Send
           </Button>

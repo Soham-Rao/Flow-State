@@ -12,7 +12,9 @@ import { hasUserPermission } from "@/lib/permissions";
 import { createRole, deleteRole, listRoleAssignments, listRoles, updateRole, updateUserRoles } from "@/lib/roles-api";
 import { useAuthStore } from "@/stores/auth-store";
 import { useThreadSettingsStore } from "@/stores/thread-settings-store";
-import { glassCardClass, glassInputClass, glassSubtleClass } from "@/pages/glassmorphism.styles";
+import { useWorkspaceStore } from "@/stores/workspace-store";
+import { ChoiceField } from "@/components/ui/choice-controls";
+import { MaterialConfirmDialog } from "@/components/ui/material-dialog";
 import type { InviteSummary } from "@/types/invite";
 import type { CalendarFeedSummary, CalendarFeedsResponse, CalendarFeedType } from "@/types/calendar";
 import { type RolePermission, type RoleSummary, type UserRoleAssignment } from "@/types/roles";
@@ -39,7 +41,18 @@ import {
 } from "./general-page.utils";
 
 export function GeneralSettingsPage(): JSX.Element {
+  const active = useWorkspaceStore(state => state.active);
+  const user = useAuthStore(state => state.user);
+  const key = [active?.id, active?.role, user?.id, hasUserPermission(user,"manage_roles"), hasUserPermission(user,"view_all_due_date_reminders")].join("/");
+  return <Preferences key={key} workspace={active?.name ?? "Workspace"} />;
+}
+
+function Preferences({ workspace }: { workspace: string }) {
   const currentUser = useAuthStore((state) => state.user);
+  const [confirmFeed, setConfirmFeed] = useState<CalendarFeedType | null>(null);
+  const [remove, setRemove] = useState<RoleSummary | null>(null);
+  const [revealed, setRevealed] = useState<CalendarFeedType | null>(null);
+  const [storageError, setStorageError] = useState(false);
   const canManageRoles = hasUserPermission(currentUser, "manage_roles");
   const canViewManagerDueReminders = hasUserPermission(currentUser, "view_all_due_date_reminders");
   const [selectedFont, setSelectedFont] = useState<FontOption>("grotesk");
@@ -51,7 +64,7 @@ export function GeneralSettingsPage(): JSX.Element {
   const [status, setStatus] = useState<"idle" | "saved">("idle");
   const threadBadgeMode = useThreadSettingsStore((state) => state.threadBadgeMode);
   const setThreadBadgeMode = useThreadSettingsStore((state) => state.setThreadBadgeMode);
-  const [dueEmailEnabled, setDueEmailEnabled] = useState(true);
+  const [dueEmailEnabled, setDueEmailEnabled] = useState<boolean | null>(null);
   const [notificationStatus, setNotificationStatus] = useState<"idle" | "loading" | "saving" | "saved" | "error">("idle");
   const [notificationError, setNotificationError] = useState<string | null>(null);
   const [calendarFeeds, setCalendarFeeds] = useState<CalendarFeedsResponse | null>(null);
@@ -89,12 +102,13 @@ export function GeneralSettingsPage(): JSX.Element {
       const storedTheme = normalizeStoredTheme(localStorage.getItem(THEME_STORAGE_KEY));
       setSelectedFont(storedFont);
       setBaselineFont(storedFont);
-      setSelectedSpacing(storedSpacing);
-      setBaselineSpacing(storedSpacing);
+      const spacing = spacingOptions.some(o => o.value === storedSpacing) ? storedSpacing : "default";
+      setSelectedSpacing(spacing);
+      setBaselineSpacing(spacing);
       setSelectedTheme(storedTheme);
       setBaselineTheme(storedTheme);
       applyFont(storedFont);
-      applySpacing(storedSpacing);
+      applySpacing(spacing);
       applyTheme(storedTheme);
     } catch {
       applyFont("grotesk");
@@ -111,38 +125,31 @@ export function GeneralSettingsPage(): JSX.Element {
 
     let active = true;
 
-    const loadNotificationSettings = async (): Promise<void> => {
-      setNotificationStatus("loading");
-      setCalendarStatus("loading");
-      setNotificationError(null);
-      setCalendarError(null);
-      try {
-        const [preferences, feeds] = await Promise.all([
-          getNotificationPreferences(),
-          getCalendarFeeds()
-        ]);
-
-        if (!active) return;
-        setDueEmailEnabled(preferences.dueEmailEnabled);
-        setCalendarFeeds(feeds);
-        setNotificationStatus("idle");
-        setCalendarStatus("idle");
-      } catch (error) {
-        if (!active) return;
-        const message = error instanceof Error ? error.message : "Failed to load notification settings";
-        setNotificationError(message);
-        setCalendarError(message);
-        setNotificationStatus("error");
-        setCalendarStatus("error");
-      }
-    };
-
-    void loadNotificationSettings();
+    setNotificationStatus("loading");
+    setCalendarStatus("loading");
+    void getNotificationPreferences().then(preferences => {
+      if (!active) return;
+      setDueEmailEnabled(preferences.dueEmailEnabled);
+      setNotificationStatus("idle");
+    }).catch(() => {
+      if (!active) return;
+      setNotificationError("Could not load email reminders. Reopen settings to retry.");
+      setNotificationStatus("error");
+    });
+    void getCalendarFeeds().then(feeds => {
+      if (!active) return;
+      setCalendarFeeds(feeds);
+      setCalendarStatus("idle");
+    }).catch(() => {
+      if (!active) return;
+      setCalendarError("Could not load calendar links. Reopen settings to retry.");
+      setCalendarStatus("error");
+    });
 
     return () => {
       active = false;
     };
-  }, [currentUser]);
+  }, [currentUser?.id]);
 
   useEffect(() => {
     if (!canManageRoles) {
@@ -210,7 +217,7 @@ export function GeneralSettingsPage(): JSX.Element {
       return "Settings saved.";
     }
 
-    return "Some settings apply after saving. Collaboration controls will be wired up later.";
+    return "Theme, font and spacing are saved on this device.";
   }, [status, hasUnsavedChanges]);
 
   const assignmentById = useMemo(() => {
@@ -262,8 +269,10 @@ export function GeneralSettingsPage(): JSX.Element {
       localStorage.setItem(SPACING_STORAGE_KEY, selectedSpacing);
       localStorage.setItem(THEME_STORAGE_KEY, selectedTheme);
     } catch {
-      // ignore storage failures
+      setStorageError(true);
+      return;
     }
+    setStorageError(false);
     applyFont(selectedFont);
     applySpacing(selectedSpacing);
     applyTheme(selectedTheme);
@@ -292,17 +301,22 @@ export function GeneralSettingsPage(): JSX.Element {
   const onCopyFeed = async (feed: CalendarFeedSummary): Promise<void> => {
     try {
       await navigator.clipboard.writeText(feed.url);
+      setCalendarError(null);
+      setCalendarStatus("idle");
       setCopiedFeed(feed.type);
       window.setTimeout(() => {
         setCopiedFeed((current) => (current === feed.type ? null : current));
       }, 1800);
     } catch {
-      setCalendarError("Could not copy the calendar link");
+      setCopiedFeed(null);
+      setCalendarError("Could not copy. Reveal the link to copy it manually.");
       setCalendarStatus("error");
     }
   };
 
   const onRegenerateFeed = async (type: CalendarFeedType): Promise<void> => {
+    setRevealed(null);
+    setCopiedFeed(null);
     setRegeneratingFeed(type);
     setCalendarError(null);
     try {
@@ -315,9 +329,9 @@ export function GeneralSettingsPage(): JSX.Element {
         return { ...current, manager: feed };
       });
       setCalendarStatus("saved");
-    } catch (error) {
+    } catch {
       setCalendarStatus("error");
-      setCalendarError(error instanceof Error ? error.message : "Failed to regenerate calendar feed");
+      setCalendarError("Could not replace the link. Check your connection and try again.");
     } finally {
       setRegeneratingFeed(null);
     }
@@ -329,6 +343,8 @@ export function GeneralSettingsPage(): JSX.Element {
 
   const onCreateRole = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault();
+    if (!canManageRoles || creatingRole) return;
+    if (!/^#[0-9a-f]{6}$/i.test(newRoleColor)) return setRolesError("Enter a six-digit hex color, such as #64748b.");
     if (!newRoleName.trim()) {
       setRolesError("Role name is required");
       return;
@@ -374,6 +390,10 @@ export function GeneralSettingsPage(): JSX.Element {
 
   const onSaveUserRoles = async (userId: string): Promise<void> => {
     const nextRoles = userRoleDrafts[userId] ?? [];
+    const saved = assignmentById.get(userId);
+    if (!canManageRoles || !saved || savingUsers.has(userId) || !nextRoles.length ||
+        normalizeRoleIds(saved.roleIds).join() === normalizeRoleIds(nextRoles).join()) return;
+    setRolesError(null);
     setSavingUsers((current) => new Set(current).add(userId));
     try {
       const updated = await updateUserRoles(userId, nextRoles);
@@ -414,7 +434,8 @@ export function GeneralSettingsPage(): JSX.Element {
 
   const onSaveRole = async (role: RoleSummary): Promise<void> => {
     const draft = roleDrafts[role.id];
-    if (!draft) return;
+    if (!canManageRoles || !draft || savingRoles.has(role.id)) return;
+    if (!/^#[0-9a-f]{6}$/i.test(draft.color)) return setRolesError("Enter a six-digit hex color, such as #64748b.");
     setSavingRoles((current) => new Set(current).add(role.id));
     setRolesError(null);
 
@@ -441,6 +462,7 @@ export function GeneralSettingsPage(): JSX.Element {
   };
 
   const onDeleteRole = async (roleId: string): Promise<void> => {
+    if (!canManageRoles || deletingRoles.has(roleId)) return;
     setDeletingRoles((current) => new Set(current).add(roleId));
     setRolesError(null);
     try {
@@ -464,40 +486,170 @@ export function GeneralSettingsPage(): JSX.Element {
   };
 
   return (
-    <div className="space-y-6">
-      <header className={`flex flex-wrap items-start justify-between gap-3 rounded-xl p-4 ${glassSubtleClass}`}>
+    <div data-fs-surface="canvas" className="settings-page general-settings">
+      <header className="settings-heading" data-fs-surface="glass">
         <div>
           <h2 className="text-2xl font-semibold">General settings</h2>
-          <p className="text-sm text-muted-foreground">{helperText}</p>
+          <p role="status" className="text-sm text-fs-muted">{storageError ? "Unable to save on this device. Check browser storage." : helperText}</p>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
-          {hasUnsavedChanges && (
-            <span className="rounded-full bg-amber-100 px-3 py-1 text-xs font-semibold uppercase tracking-wide text-amber-700">
-              Unsaved changes
-            </span>
-          )}
-          <Button type="button" onClick={onSave} disabled={!hasUnsavedChanges}>
-            {hasUnsavedChanges ? "Save changes" : "Up to date"}
-          </Button>
-        </div>
+
       </header>
 
-      <div className="grid gap-4 lg:grid-cols-2">
-        <Card className={glassCardClass}>
+      <div className="settings-grid">
+
+        <Card className="settings-panel" data-fs-surface="reading">
+          <CardHeader>
+            <CardTitle>Appearance</CardTitle>
+            <CardDescription>Choose a theme or follow your device.</CardDescription>
+          </CardHeader>
+          <CardContent className="theme-options">
+            <Button material
+              aria-pressed={selectedTheme === "light"} variant={selectedTheme === "light" ? "default" : "secondary"}
+              type="button"
+              onClick={() => {
+                setSelectedTheme("light");
+                setStatus("idle");
+              }}
+            >
+              <span aria-hidden="true" className="theme-preview theme-light"/>
+              Light
+            </Button>
+            <Button material
+              aria-pressed={selectedTheme === "dark"} variant={selectedTheme === "dark" ? "default" : "secondary"}
+              type="button"
+              onClick={() => {
+                setSelectedTheme("dark");
+                setStatus("idle");
+              }}
+            >
+              <span aria-hidden="true" className="theme-preview theme-dark"/>
+              Dark
+            </Button>
+            <Button material
+              aria-pressed={selectedTheme === "system"} variant={selectedTheme === "system" ? "default" : "secondary"}
+              type="button"
+              onClick={() => {
+                setSelectedTheme("system");
+                setStatus("idle");
+              }}
+            >
+              <span aria-hidden="true" className="theme-preview theme-system"/>
+              System
+            </Button>
+          </CardContent>
+        </Card>
+
+        <Card className="settings-panel" data-fs-surface="reading">
+          <CardHeader>
+            <CardTitle>Typography</CardTitle>
+            <CardDescription>Choose the reading style you prefer.</CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-3">
+            <div className="grid gap-2">
+              <span>Font</span>
+              <ChoiceField label="Font" options={fontOptions} value={selectedFont}
+                onChange={v=>{setSelectedFont(v as FontOption); setStatus("idle");}} />
+              <span>Spacing</span>
+              <ChoiceField label="Spacing" options={spacingOptions} value={selectedSpacing}
+                onChange={v=>{setSelectedSpacing(v as SpacingOption); setStatus("idle");}} />
+            </div>
+          </CardContent>
+        </Card>
+
+        {hasUnsavedChanges && (
+          <div className="settings-actions settings-roles">
+            <span className="mr-auto text-sm text-fs-muted">Unsaved appearance changes</span>
+            <Button material type="button" variant="ghost" onClick={() => {
+              setSelectedTheme(baselineTheme);
+              setSelectedFont(baselineFont);
+              setSelectedSpacing(baselineSpacing);
+              setStorageError(false);
+              setStatus("idle");
+            }}>Discard changes</Button>
+            <Button material type="button" onClick={onSave}>Save appearance</Button>
+          </div>
+        )}
+        <Card className="settings-panel" data-fs-surface="reading">
+          <CardHeader>
+            <CardTitle>Notifications</CardTitle>
+            <CardDescription>Changes apply immediately for {currentUser?.email}.</CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-3">
+            <p>Thread counters</p>
+            <ChoiceField label="Thread counters" value={threadBadgeMode} options={[
+              {value:"all",label:"All new messages"},{value:"mentions",label:"Mentions only"},{value:"never",label:"Hide badges"}
+            ]} onChange={v=>setThreadBadgeMode(v as typeof threadBadgeMode)} />
+            <p className="text-xs text-muted-foreground">
+              Applies to DMs, channels, and reply threads. Board mentions stay mention-only.
+            </p>
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border/50 p-3">
+              <div>
+                <p className="text-sm font-medium">Email due-date reminders</p>
+                <p className="text-xs text-muted-foreground">Morning and afternoon due-card digests.</p>
+              </div>
+              <Button material
+                type="button" aria-label="Email due-date reminders" aria-pressed={dueEmailEnabled ?? undefined}
+                variant={dueEmailEnabled ? "default" : "secondary"}
+                onClick={() => void onToggleDueEmail()}
+                disabled={dueEmailEnabled === null || notificationStatus === "loading" || notificationStatus === "saving"}
+              >
+                {dueEmailEnabled === null ? (notificationStatus === "loading" ? "Loading…" : "Unavailable") : dueEmailEnabled ? "Enabled" : "Disabled"}
+              </Button>
+            </div>
+            {notificationStatus === "saved" && (
+              <p className="text-xs text-emerald-600">Notification settings saved.</p>
+            )}
+            {notificationError && (
+              <p role="alert" className="text-xs text-destructive">{notificationError}</p>
+            )}
+          </CardContent>
+        </Card>
+
+        <Card className="settings-panel" data-fs-surface="reading">
+          <CardHeader>
+            <CardTitle>Calendar feeds</CardTitle>
+            <CardDescription>{workspace} · Keep these subscription links private.</CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-3">
+            {calendarStatus === "loading" && (
+              <p className="text-sm text-muted-foreground">Loading calendar feeds...</p>
+            )}
+            {[calendarFeeds?.personal, canViewManagerDueReminders && calendarFeeds?.manager].map(feed=>{
+              if (!feed) return null;
+              const label = feed.type === "personal_due_dates" ? "Personal calendar" : "Manager calendar";
+              return <section key={feed.type} aria-label={label} className="calendar-subscription grid min-w-0 gap-2">
+                <h4 className="font-medium">{label}</h4>
+                {revealed === feed.type && <input className="settings-link" aria-label={label+" link"} value={feed.url} readOnly onFocus={e=>e.target.select()}/>}
+                <div className="flex flex-wrap gap-2">
+                  <Button material variant="secondary" disabled={!!regeneratingFeed} onClick={()=>void onCopyFeed(feed)}>{copiedFeed===feed.type?"Copied":"Copy"}</Button>
+                  <Button material variant="ghost" disabled={!!regeneratingFeed} onClick={()=>setRevealed(revealed===feed.type?null:feed.type)}>{revealed===feed.type?"Hide":"Reveal"}</Button>
+                  <Button material variant="ghost" disabled={!!regeneratingFeed} onClick={()=>setConfirmFeed(feed.type)}>{regeneratingFeed===feed.type?"Replacing…":"Regenerate"}</Button>
+                </div>
+              </section>;
+            })}
+            {calendarStatus === "saved" && (
+              <p className="text-xs text-emerald-600">Calendar feed updated.</p>
+            )}
+            {calendarError && (
+              <p role="alert" className="text-xs text-destructive">{calendarError}</p>
+            )}
+          </CardContent>
+        </Card>
+        <Card className="settings-panel settings-roles" data-fs-surface="reading">
           <CardHeader>
             <CardTitle>Roles</CardTitle>
-            <CardDescription>Access levels, permissions, and assignments.</CardDescription>
+            <CardDescription>{workspace} · Changes affect workspace access.</CardDescription>
           </CardHeader>
-          <CardContent className="space-y-2">
+          <CardContent className="flex flex-wrap gap-2">
             {canManageRoles ? (
               <>
-                <Button type="button" className="w-full" onClick={() => setShowCreateRole(true)}>
+                <Button material type="button"  onClick={() => setShowCreateRole(true)}>
                   Create role
                 </Button>
-                <Button type="button" variant="secondary" className="w-full" onClick={() => setShowManageRoles(true)}>
+                <Button material type="button" variant="secondary"  onClick={() => setShowManageRoles(true)}>
                   Manage roles
                 </Button>
-                <Button type="button" variant="secondary" className="w-full" onClick={() => setShowAssignRoles(true)}>
+                <Button material type="button" variant="secondary"  onClick={() => setShowAssignRoles(true)}>
                   Assign roles
                 </Button>
               </>
@@ -508,189 +660,27 @@ export function GeneralSettingsPage(): JSX.Element {
             )}
           </CardContent>
         </Card>
-
-        <Card className={glassCardClass}>
-          <CardHeader>
-            <CardTitle>Appearance</CardTitle>
-            <CardDescription>Pick a theme that fits your focus.</CardDescription>
-          </CardHeader>
-          <CardContent className="flex flex-wrap gap-2">
-            <Button
-              variant={selectedTheme === "light" ? "default" : "secondary"}
-              type="button"
-              onClick={() => {
-                setSelectedTheme("light");
-                setStatus("idle");
-              }}
-            >
-              Light
-            </Button>
-            <Button
-              variant={selectedTheme === "dark" ? "default" : "secondary"}
-              type="button"
-              onClick={() => {
-                setSelectedTheme("dark");
-                setStatus("idle");
-              }}
-            >
-              Dark
-            </Button>
-            <Button
-              variant={selectedTheme === "system" ? "default" : "secondary"}
-              type="button"
-              onClick={() => {
-                setSelectedTheme("system");
-                setStatus("idle");
-              }}
-            >
-              System
-            </Button>
-          </CardContent>
-        </Card>
-
-        <Card className={glassCardClass}>
-          <CardHeader>
-            <CardTitle>Typography</CardTitle>
-            <CardDescription>Choose the reading style you prefer.</CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-3">
-            <label className="text-xs uppercase tracking-wide text-muted-foreground">Font</label>
-            <select
-              className={`h-10 w-full rounded-md px-3 text-sm ${glassInputClass}`}
-              value={selectedFont}
-              onChange={(event) => {
-                setSelectedFont(event.target.value as FontOption);
-                setStatus("idle");
-              }}
-            >
-              {fontOptions.map((option) => (
-                <option key={option.value} value={option.value}>
-                  {option.label} · {option.description}
-                </option>
-              ))}
-            </select>
-            <label className="text-xs uppercase tracking-wide text-muted-foreground">Spacing</label>
-            <select
-              className={`h-10 w-full rounded-md px-3 text-sm ${glassInputClass}`}
-              value={selectedSpacing}
-              onChange={(event) => {
-                setSelectedSpacing(event.target.value as SpacingOption);
-                setStatus("idle");
-              }}
-            >
-              {spacingOptions.map((option) => (
-                <option key={option.value} value={option.value}>
-                  {option.label} · {option.description}
-                </option>
-              ))}
-            </select>
-          </CardContent>
-        </Card>
-
-        <Card className={glassCardClass}>
-          <CardHeader>
-            <CardTitle>Notifications</CardTitle>
-            <CardDescription>Adjust email and in-app alerts.</CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-3">
-            <label className="text-xs uppercase tracking-wide text-muted-foreground">Thread counters</label>
-            <select
-              className={`h-10 w-full rounded-md px-3 text-sm ${glassInputClass}`}
-              value={threadBadgeMode}
-              onChange={(event) => setThreadBadgeMode(event.target.value as "all" | "mentions" | "never")}
-            >
-              <option value="all">Always · count all new messages</option>
-              <option value="mentions">Mentions only · highlight when tagged</option>
-              <option value="never">Never · hide all badges</option>
-            </select>
-            <p className="text-xs text-muted-foreground">
-              Applies to DMs, channels, and reply threads. Board mentions stay mention-only.
-            </p>
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border/50 p-3">
-              <div>
-                <p className="text-sm font-medium">Email due-date reminders</p>
-                <p className="text-xs text-muted-foreground">Morning and afternoon due-card digests.</p>
-              </div>
-              <Button
-                type="button"
-                variant={dueEmailEnabled ? "default" : "secondary"}
-                onClick={() => void onToggleDueEmail()}
-                disabled={notificationStatus === "loading" || notificationStatus === "saving"}
-              >
-                {dueEmailEnabled ? "Enabled" : "Disabled"}
-              </Button>
-            </div>
-            {notificationStatus === "saved" && (
-              <p className="text-xs text-emerald-600">Notification settings saved.</p>
-            )}
-            {notificationError && (
-              <p className="text-xs text-destructive">{notificationError}</p>
-            )}
-          </CardContent>
-        </Card>
-
-        <Card className={glassCardClass}>
-          <CardHeader>
-            <CardTitle>Calendar feeds</CardTitle>
-            <CardDescription>Private ICS links for due dates and deadlines.</CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-3">
-            {calendarStatus === "loading" && (
-              <p className="text-sm text-muted-foreground">Loading calendar feeds...</p>
-            )}
-            {calendarFeeds?.personal && (
-              <div className="space-y-2">
-                <label className="text-xs uppercase tracking-wide text-muted-foreground">Personal calendar feed</label>
-                <div className="flex flex-col gap-2 sm:flex-row">
-                  <input className={`min-h-10 min-w-0 flex-1 rounded-md px-3 text-sm ${glassInputClass}`} value={calendarFeeds.personal.url} readOnly />
-                  <Button type="button" variant="secondary" onClick={() => void onCopyFeed(calendarFeeds.personal)}>
-                    {copiedFeed === "personal_due_dates" ? "Copied" : "Copy"}
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="secondary"
-                    onClick={() => void onRegenerateFeed("personal_due_dates")}
-                    disabled={regeneratingFeed === "personal_due_dates"}
-                  >
-                    {regeneratingFeed === "personal_due_dates" ? "Regenerating" : "Regenerate"}
-                  </Button>
-                </div>
-              </div>
-            )}
-            {canViewManagerDueReminders && calendarFeeds?.manager && (
-              <div className="space-y-2">
-                <label className="text-xs uppercase tracking-wide text-muted-foreground">Manager calendar feed</label>
-                <div className="flex flex-col gap-2 sm:flex-row">
-                  <input className={`min-h-10 min-w-0 flex-1 rounded-md px-3 text-sm ${glassInputClass}`} value={calendarFeeds.manager.url} readOnly />
-                  <Button type="button" variant="secondary" onClick={() => void onCopyFeed(calendarFeeds.manager!)}>
-                    {copiedFeed === "manager_due_dates" ? "Copied" : "Copy"}
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="secondary"
-                    onClick={() => void onRegenerateFeed("manager_due_dates")}
-                    disabled={regeneratingFeed === "manager_due_dates"}
-                  >
-                    {regeneratingFeed === "manager_due_dates" ? "Regenerating" : "Regenerate"}
-                  </Button>
-                </div>
-              </div>
-            )}
-            {calendarStatus === "saved" && (
-              <p className="text-xs text-emerald-600">Calendar feed updated.</p>
-            )}
-            {calendarError && (
-              <p className="text-xs text-destructive">{calendarError}</p>
-            )}
-          </CardContent>
-        </Card>
       </div>
-
-      <p className="text-sm text-muted-foreground">Typography updates apply after saving.</p>
+      <MaterialConfirmDialog open={!!confirmFeed} title="Replace calendar link?" initialFocus="cancel"
+        description={workspace+" · The old "+(confirmFeed==="personal_due_dates"?"personal":"manager")+" link will stop working. Update your calendar app with the new link."}
+        confirmLabel="Replace link" onCancel={()=>setConfirmFeed(null)} onConfirm={()=>{
+          if(confirmFeed) void onRegenerateFeed(confirmFeed);
+          setConfirmFeed(null);
+        }}/>
+      <MaterialConfirmDialog open={!!remove} title="Delete role?" initialFocus="cancel"
+        description={"Remove "+remove?.name+" from "+workspace+"? This can change members’ access."}
+        confirmLabel="Delete role" onCancel={()=>setRemove(null)} onConfirm={()=>{
+          if(remove) void onDeleteRole(remove.id);
+          setRemove(null);
+        }}/>
 
       <CreateRoleModal
         open={showCreateRole}
-        onClose={() => setShowCreateRole(false)}
+        onClose={() => {
+          if (creatingRole) return;
+          setShowCreateRole(false); setNewRoleName(""); setNewRoleColor("#64748b");
+          setNewRolePermissions(["view_boards"]); setRolesError(null);
+        }}
         rolesError={rolesError}
         creatingRole={creatingRole}
         newRoleName={newRoleName}
@@ -704,7 +694,11 @@ export function GeneralSettingsPage(): JSX.Element {
 
       <ManageRolesModal
         open={showManageRoles}
-        onClose={() => setShowManageRoles(false)}
+        onClose={() => {
+          if (savingRoles.size || deletingRoles.size) return;
+          setShowManageRoles(false); setRolesError(null);
+          setRoleDrafts(Object.fromEntries(roles.map(({id,name,color,permissions})=>[id,{name,color,permissions}])));
+        }}
         rolesError={rolesError}
         rolesLoading={rolesLoading}
         roles={roles}
@@ -717,12 +711,16 @@ export function GeneralSettingsPage(): JSX.Element {
         onSaveRole={onSaveRole}
         onChangeRoleDraft={onChangeRoleDraft}
         onToggleRolePermission={onToggleRolePermission}
-        onDeleteRole={onDeleteRole}
+        onDeleteRole={id=>setRemove(roles.find(role=>role.id===id) ?? null)}
       />
 
       <AssignRolesModal
         open={showAssignRoles}
-        onClose={() => setShowAssignRoles(false)}
+        onClose={() => {
+          if (savingUsers.size) return;
+          setShowAssignRoles(false); setRolesError(null);
+          setUserRoleDrafts(Object.fromEntries(assignments.map(m=>[m.id,normalizeRoleIds(m.roleIds)])));
+        }}
         rolesError={rolesError}
         rolesLoading={rolesLoading}
         acceptedMembers={acceptedMembers}
@@ -737,4 +735,3 @@ export function GeneralSettingsPage(): JSX.Element {
     </div>
   );
 }
-

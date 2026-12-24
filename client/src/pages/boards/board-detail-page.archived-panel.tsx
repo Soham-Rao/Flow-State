@@ -1,6 +1,6 @@
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { boardGlassModal, boardGlassOverlay, boardGlassOverlayDark, boardGlassPill, boardGlassSubtle } from "@/pages/boards/board-glass.styles";
+import { BoardPanel } from "./board-panel";
+import { boardGlassPill, boardGlassSubtle } from "@/pages/boards/board-glass.styles";
 import { getArchiveCountdownLabel } from "@/pages/boards/board-detail-page.utils";
 import type { ArchivedListEntry, BoardCard } from "@/types/board";
 
@@ -27,28 +27,8 @@ export function ArchivedListsModal({
 }): JSX.Element | null {
   if (!open) return null;
   return (
-    <div
-      className={`fixed inset-0 z-[70] h-[100dvh] w-screen flex items-center justify-center ${boardGlassOverlay} ${boardGlassOverlayDark} p-4`}
-      onMouseDown={(event) => {
-        if (event.target === event.currentTarget) {
-          onClose();
-        }
-      }}
-    >
-      <Card
-        className={`flex max-h-[85vh] w-full max-w-3xl flex-col overflow-hidden ${boardGlassModal}`}
-        onMouseDown={(event) => event.stopPropagation()}
-      >
-        <CardHeader className="flex flex-row items-start justify-between gap-3">
-          <div>
-            <CardTitle>Archived lists</CardTitle>
-            <CardDescription>Restore archived lists and cards before they are cleaned up.</CardDescription>
-          </div>
-          <Button type="button" variant="ghost" className={boardGlassPill} onClick={onClose}>
-            Close
-          </Button>
-        </CardHeader>
-        <CardContent className="min-h-0 flex-1 space-y-4 overflow-y-auto pr-1">
+    <BoardPanel title="Archived lists" subtitle="Restore lists and cards before cleanup." onClose={onClose}
+      actions={<Button material variant="ghost" onClick={onClose}>Close</Button>}>
           {archivedLoading ? (
             <p className="text-sm text-muted-foreground">Loading archived lists...</p>
           ) : archivedError ? (
@@ -122,15 +102,6 @@ export function ArchivedListsModal({
               })}
             </div>
           )}
-        </CardContent>
-      </Card>
-    </div>
+    </BoardPanel>
   );
 }
-
-
-
-
-
-
-

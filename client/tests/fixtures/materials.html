@@ -1,0 +1,38 @@
+<!-- Isolated material specimen. The browser check mounts this on each board preset. -->
+<main data-fs-surface="canvas" class="p-4">
+  <header class="flex items-center justify-between gap-3 pb-4">
+    <strong class="text-lg">FlowState</strong>
+    <span class="text-sm text-fs-muted">Product board</span>
+  </header>
+  <section id="art" class="rounded-fs-panel p-4">
+    <section data-fs-surface="glass" class="rounded-fs-panel p-4">
+      <div class="flex items-center justify-between gap-3">
+        <h2 class="font-semibold">In progress</h2>
+        <span class="text-sm text-fs-muted">2 tasks</span>
+      </div>
+      <article data-fs-surface="reading" class="mt-3 rounded-fs-card border border-fs-divider p-3">
+        <h3 class="break-words font-semibold">Review the workspace invitation and onboarding guide for new members</h3>
+        <p class="mt-2 text-sm text-fs-muted">Due Friday · Jane Doe</p>
+      </article>
+      <article data-fs-surface="reading" class="mt-3 rounded-fs-card border border-fs-divider p-3">
+        <h3 class="font-semibold">Check mobile layout</h3>
+        <p class="mt-2 text-sm text-fs-success">Checklist complete</p>
+      </article>
+      <div class="mt-4 flex flex-wrap items-center justify-between gap-3">
+        <span class="text-sm text-fs-warning">Review due</span>
+        <button class="fs-focus min-h-11 rounded-fs-control bg-fs-action px-4 font-semibold text-fs-on-action transition-shadow duration-fs-feedback">Add task</button>
+      </div>
+    </section>
+  </section>
+</main>
+<!-- A separate tree simulates content mounted in a body-level portal. -->
+<div data-fs-surface="scrim" class="p-4">
+  <section data-fs-surface="floating" class="rounded-fs-panel p-4">
+    <div class="flex flex-wrap items-center justify-between gap-2">
+      <strong>Focus session</strong>
+      <time class="text-xl tabular-nums">25:00</time>
+    </div>
+    <p class="my-3 text-sm text-fs-danger">Connection lost</p>
+    <button disabled class="min-h-11 rounded-fs-control border border-fs-edge px-4 text-fs-muted">Resume</button>
+  </section>
+</div>

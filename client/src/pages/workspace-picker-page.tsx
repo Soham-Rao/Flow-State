@@ -1,10 +1,11 @@
 import { useState, type FormEvent } from "react";
-import { AlertTriangle, Building2, LogOut, Plus, Users } from "lucide-react";
+import { AlertTriangle, Building2, LogOut, Plus, ChevronRight } from "lucide-react";
 import { Link } from "react-router-dom";
 
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
+import { FormError, PublicPageLayout } from "@/components/public/public-page-layout";
+import { TextField } from "@/components/ui/text-field";
+import { PasswordInput } from "@/components/auth/password-input";
 import { joinWorkspace } from "@/lib/workspaces-api";
 import { useAuthStore } from "@/stores/auth-store";
 import { useWorkspaceStore } from "@/stores/workspace-store";
@@ -34,6 +35,9 @@ export function WorkspacePickerPage(): JSX.Element {
 
   const submitJoin = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault();
+    if (joining) return;
+    if (name.trim().length < 2) return setError("Enter a workspace name with at least 2 characters.");
+    if (!joinCode) return setError("Enter the private join code.");
     setJoining(true);
     setError(null);
     try {
@@ -47,23 +51,15 @@ export function WorkspacePickerPage(): JSX.Element {
   };
 
   return (
-    <main className="min-h-screen bg-slate-950 px-5 py-10 text-white">
-      <div className="mx-auto max-w-4xl space-y-6">
-        <div className="flex flex-wrap items-start justify-between gap-4">
-          <div>
-            <p className="text-sm font-medium text-teal-300">FlowState</p>
-            <h1 className="mt-1 text-3xl font-semibold">Choose a workspace</h1>
-            <p className="mt-2 text-sm text-slate-300">Your role and dashboard are determined by the workspace you choose.</p>
-          </div>
-          <Button variant="secondary" onClick={() => void logout()}><LogOut className="mr-2 h-4 w-4" />Sign out</Button>
-        </div>
-
+    <PublicPageLayout workspace title="Choose a workspace" maxWidthClassName="max-w-2xl"
+      description="Your role and dashboard are determined by the workspace you choose.">
+      <div className="space-y-5">
         {workspaceAssignment && !workspaceAssignment.hasEverBeenAssigned && expiryLabel && (
-          <div className="flex gap-3 rounded-xl border border-amber-300/30 bg-amber-300/10 p-4 text-sm text-amber-50">
-            <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-amber-300" />
+          <div className="flex gap-3 rounded-xl border border-fs-warning/30 bg-fs-warning/10 p-4 text-sm text-fs-warning">
+            <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-fs-warning" />
             <div>
               <p className="font-medium">Join or create a workspace by {expiryLabel} to keep this account.</p>
-              <p className="mt-1 text-amber-100/80">
+              <p className="mt-1 text-fs-ink">
                 {workspaceAssignment.protectedReason === "pending_invite"
                   ? "Your pending email invitation extends this deadline until the invitation expires."
                   : `Never-assigned accounts are automatically removed after ${workspaceAssignment.retentionHours} hours.`}
@@ -71,49 +67,41 @@ export function WorkspacePickerPage(): JSX.Element {
             </div>
           </div>
         )}
-
-        <div className="grid gap-4 sm:grid-cols-2">
-          {workspaces.map((workspace) => (
-            <button
-              key={workspace.id}
-              type="button"
-              onClick={() => switchWorkspace(workspace.id)}
-              className="rounded-xl border border-white/15 bg-white/10 p-5 text-left transition hover:border-teal-300/60 hover:bg-white/15"
-            >
-              <Building2 className="mb-4 h-6 w-6 text-teal-300" />
-              <div className="font-semibold">{workspace.name}</div>
-              <div className="mt-1 text-sm capitalize text-slate-300">{workspace.role}</div>
-            </button>
-          ))}
+        {workspaces.length ? (
+          <ul className="grid gap-2">
+            {workspaces.map(workspace => (
+              <li key={workspace.id}>
+                <button type="button" onClick={() => switchWorkspace(workspace.id)}
+                  className="fs-focus flex w-full items-center gap-3 rounded-xl border border-fs-divider p-3 text-left transition-colors hover:bg-fs-action/5">
+                  <span className="grid h-10 w-10 shrink-0 place-items-center rounded-lg bg-fs-action/10 text-fs-action"><Building2 size={19}/></span>
+                  <span className="min-w-0 flex-1 break-words font-semibold">{workspace.name}
+                    <span className="block text-sm font-normal capitalize text-fs-muted">{workspace.role}</span>
+                  </span>
+                  <ChevronRight className="shrink-0 text-fs-muted" size={17}/>
+                </button>
+              </li>
+            ))}
+          </ul>
+        ) : <p className="text-sm">You are not in a workspace yet. Join one below using its name and private code.</p>}
+        <section className="border-t border-fs-divider pt-5">
+          <h2 className="font-semibold">Join a workspace</h2>
+          <p className="mb-4 mt-1 text-sm text-fs-muted">Ask that workspace’s admin for the exact workspace name and join code.</p>
+          <form noValidate onSubmit={submitJoin} onChange={() => setError(null)} className="grid items-end gap-3 sm:grid-cols-[1fr_1fr_auto]">
+            <TextField label="Workspace name" value={name} onChange={event => setName(event.target.value)}
+              required minLength={2} maxLength={120} autoComplete="organization" />
+            <PasswordInput label="Join code" visibilityLabel="join code" value={joinCode}
+              onChange={event => setJoinCode(event.target.value)} required maxLength={128} autoComplete="off" />
+            <Button material type="submit" pending={joining}>{joining ? "Joining..." : "Join"}</Button>
+          </form>
+          <div className="mt-2"><FormError message={error}/></div>
+        </section>
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-fs-divider pt-3">
+          {canCreateWorkspace && <Link to="/workspaces/new" className="inline-flex min-h-11 items-center gap-2 text-sm">
+            <Plus size={16}/>Create a new workspace
+          </Link>}
+          <Button material variant="ghost" onClick={() => void logout()}><LogOut className="mr-2 h-4 w-4"/>Sign out</Button>
         </div>
-
-        {workspaces.length === 0 && (
-          <div className="rounded-xl border border-dashed border-white/20 p-6 text-sm text-slate-300">
-            You are not in a workspace yet. Join one below using its name and private code.
-          </div>
-        )}
-
-        <Card>
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2"><Users className="h-5 w-5" />Join a workspace</CardTitle>
-            <CardDescription>Ask that workspace’s admin for the exact workspace name and join code.</CardDescription>
-          </CardHeader>
-          <CardContent>
-            <form className="grid gap-3 sm:grid-cols-[1fr_1fr_auto]" onSubmit={(event) => void submitJoin(event)}>
-              <Input value={name} onChange={(event) => setName(event.target.value)} placeholder="Workspace name" required />
-              <Input type="password" value={joinCode} onChange={(event) => setJoinCode(event.target.value)} placeholder="Join code" required autoComplete="off" />
-              <Button type="submit" disabled={joining}>{joining ? "Joining..." : "Join"}</Button>
-            </form>
-            {error && <p className="mt-3 text-sm text-red-600 dark:text-red-300">{error}</p>}
-          </CardContent>
-        </Card>
-
-        {canCreateWorkspace && (
-          <Link to="/workspaces/new" className="inline-block pt-3">
-            <Button><Plus className="mr-2 h-4 w-4" />Create a new workspace</Button>
-          </Link>
-        )}
       </div>
-    </main>
+    </PublicPageLayout>
   );
 }

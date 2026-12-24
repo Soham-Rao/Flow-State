@@ -1,16 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useLocation } from "react-router-dom";
 
-import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+
+import { MaterialConfirmDialog as ConfirmDialog } from "@/components/ui/material-dialog";
 import {
-  completeFocusTimerSession,
+  finishExpiredFocus, remainingFocusTime,
   FOCUS_STATE_CHANGED_EVENT,
   getFocusStorageKey,
   isFocusAudioUnlocked,
-  playFocusChime,
+  playFocusChime, stopFocusChime,
   readFocusTimerState,
   unlockFocusAudio,
-  writeFocusTimerState,
   type SessionMode
 } from "@/lib/focus-timer";
 import { useAuthStore } from "@/stores/auth-store";
@@ -27,15 +26,16 @@ function getAlarmDescription(alarmState: AlarmState | null): string {
   return `${fromLabel} session complete. ${nextLabel} is ready. The alarm will keep ringing until you dismiss it.`;
 }
 
-export function FocusTimerAlarmManager(): JSX.Element | null {
+export function FocusTimerAlarmManager({ onActiveChange }: { onActiveChange?: (active: boolean) => void }): JSX.Element | null {
   const user = useAuthStore((state) => state.user);
-  const location = useLocation();
+
   const [alarmState, setAlarmState] = useState<AlarmState | null>(null);
+  useEffect(() => { onActiveChange?.(alarmState !== null); }, [alarmState, onActiveChange]);
   const alarmIntervalRef = useRef<number | null>(null);
-  const completionHandledRef = useRef<string | null>(null);
   const storageKey = getFocusStorageKey(user?.id);
 
   const clearAlarmInterval = useCallback(() => {
+    stopFocusChime();
     if (alarmIntervalRef.current !== null) {
       window.clearInterval(alarmIntervalRef.current);
       alarmIntervalRef.current = null;
@@ -54,12 +54,8 @@ export function FocusTimerAlarmManager(): JSX.Element | null {
     setAlarmState({ fromMode, nextMode });
     clearAlarmInterval();
 
-    const ring = () => {
-      playFocusChime();
-      window.setTimeout(playFocusChime, 650);
-    };
-    ring();
-    alarmIntervalRef.current = window.setInterval(ring, 3500);
+    playFocusChime();
+    alarmIntervalRef.current = window.setInterval(playFocusChime, 12000);
 
     if (typeof window === "undefined" || !("Notification" in window)) {
       return;
@@ -75,32 +71,15 @@ export function FocusTimerAlarmManager(): JSX.Element | null {
 
   const checkForCompletion = useCallback(() => {
     if (!user) return;
-    if (location.pathname === "/focus") return;
-
     const state = readFocusTimerState(storageKey);
-    if (!state?.isRunning || state.remainingSeconds <= 0) {
-      return;
+    if (state?.isRunning && remainingFocusTime(state) === 0) {
+      void finishExpiredFocus(storageKey, startAlarm);
     }
-
-    const completionKey = `${state.mode}:${state.updatedAt}:${state.remainingSeconds}`;
-    const elapsedSeconds = Math.max(0, Math.floor((Date.now() - state.updatedAt) / 1000));
-    if (elapsedSeconds < state.remainingSeconds) {
-      return;
-    }
-    if (completionHandledRef.current === completionKey) {
-      return;
-    }
-
-    completionHandledRef.current = completionKey;
-    const completion = completeFocusTimerSession(state);
-    writeFocusTimerState(storageKey, completion.nextState);
-    startAlarm(completion.fromMode, completion.nextMode);
-  }, [location.pathname, startAlarm, storageKey, user]);
+  }, [startAlarm, storageKey, user]);
 
   useEffect(() => {
     if (!user) {
       stopAlarm();
-      completionHandledRef.current = null;
       return;
     }
 

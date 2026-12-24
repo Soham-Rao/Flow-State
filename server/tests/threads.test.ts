@@ -349,6 +349,15 @@ describe("Threads API", () => {
     const channelIds = (listResponse.body.data as Array<{ id: string }>).map((row) => row.id);
     expect(channelIds).toContain(conversationId);
 
+    // Opening a channel also requests its workspace-scoped member list.
+    const members = await request(app)
+      .get(`/api/threads/channels/${conversationId}/members`)
+      .set("Authorization", `Bearer ${guest.token}`);
+    expect(members.status).toBe(200);
+    expect(members.body.data).toContainEqual(expect.objectContaining({
+      user: expect.objectContaining({ id: guest.id, role: expect.any(String) })
+    }));
+
     const postResponse = await request(app)
       .post(`/api/threads/conversations/${conversationId}/messages`)
       .set("Authorization", `Bearer ${guest.token}`)
@@ -532,5 +541,3 @@ afterAll(async () => {
   await clearDatabaseForTests();
   await closePool();
 });
-
-

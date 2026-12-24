@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useId, useMemo, useState } from "react";
 
 import { cn } from "@/lib/utils";
 
@@ -32,6 +32,7 @@ export function UserHoverCard({
   side = "top",
   className
 }: UserHoverCardProps): JSX.Element {
+  const id = useId();
   const [open, setOpen] = useState(false);
 
   const displayName = useMemo(() => {
@@ -51,17 +52,26 @@ export function UserHoverCard({
   return (
     <span
       className={cn("relative inline-flex items-center", className)}
+      tabIndex={0}
+      aria-describedby={open ? id : undefined}
+      onKeyDown={event => {
+        if (event.key === "Escape" && open) {
+          event.stopPropagation();
+          setOpen(false);
+        }
+      }}
       onMouseEnter={() => setOpen(true)}
       onMouseLeave={() => setOpen(false)}
       onFocus={() => setOpen(true)}
       onBlur={() => setOpen(false)}
-      onClick={() => setOpen(true)}
+      onClick={event => { event.currentTarget.focus({ preventScroll: true }); setOpen(true); }}
     >
       {children}
       {open && (
         <span
+          id={id} role="tooltip" data-fs-surface="floating"
           className={cn(
-            "pointer-events-none absolute z-50 min-w-[180px] rounded-lg border border-border/70 bg-card/95 p-3 text-xs shadow-lg backdrop-blur",
+            "pointer-events-none absolute z-50 w-48 max-w-[85vw] break-words rounded-xl border border-fs-divider p-3 text-xs text-fs-ink",
             alignmentClass,
             sideClass
           )}
@@ -81,6 +91,3 @@ export function UserHoverCard({
     </span>
   );
 }
-
-
-

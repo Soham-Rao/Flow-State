@@ -31,9 +31,9 @@ export class AppErrorBoundary extends React.Component<React.PropsWithChildren, S
     }
 
     return (
-      <div className="min-h-screen bg-background px-6 py-16 text-foreground">
+      <div className="min-h-screen bg-fs-canvas px-4 py-12 text-fs-ink">
         <div className="mx-auto flex min-h-[70vh] max-w-3xl items-center justify-center">
-          <Card className="w-full border-white/60 bg-white/90 shadow-[0_24px_60px_rgba(15,23,42,0.12)] dark:border-slate-800 dark:bg-slate-950/90">
+          <Card role="alert" className="w-full border-fs-divider bg-fs-reading text-fs-ink shadow-sm">
             <CardHeader>
               <CardTitle>FlowState hit an unexpected problem</CardTitle>
               <CardDescription>
@@ -45,8 +45,8 @@ export class AppErrorBoundary extends React.Component<React.PropsWithChildren, S
                 If this happened just after a deploy, your browser may still have an older JS chunk cached.
               </div>
               <div className="flex flex-wrap gap-3">
-                <Button onClick={this.handleReload}>Reload FlowState</Button>
-                <Button variant="secondary" onClick={() => this.setState({ error: null })}>
+                <Button material onClick={this.handleReload}>Reload FlowState</Button>
+                <Button material variant="secondary" onClick={() => this.setState({ error: null })}>
                   Try Again
                 </Button>
               </div>

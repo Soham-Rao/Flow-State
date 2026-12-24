@@ -63,11 +63,11 @@ export function ThreadsSidebar({
   onCreateChannel
 }: ThreadsSidebarProps): JSX.Element {
   return (
-    <aside className="flex w-full min-h-0 max-h-[calc(100vh-9rem)] flex-col overflow-hidden rounded-2xl border border-border/70 bg-card/90 p-3 shadow-lg">
+    <aside className="flex w-full min-h-0 h-full flex-col overflow-hidden rounded-2xl border border-border/70 bg-card/90 p-3 shadow-lg">
       <div className="mb-3 flex items-center gap-2 rounded-full border border-border/60 bg-background/70 p-1 text-xs">
         <button
           type="button"
-          onClick={() => onTabChange("dms")}
+          aria-pressed={activeTab==="dms"} onClick={() => onTabChange("dms")}
           className={`flex-1 rounded-full px-3 py-1.5 text-[11px] font-semibold transition ${
             activeTab === "dms"
               ? "bg-primary/15 text-primary"
@@ -83,7 +83,7 @@ export function ThreadsSidebar({
         </button>
         <button
           type="button"
-          onClick={() => onTabChange("channels")}
+          aria-pressed={activeTab==="channels"} onClick={() => onTabChange("channels")}
           className={`flex-1 rounded-full px-3 py-1.5 text-[11px] font-semibold transition ${
             activeTab === "channels"
               ? "bg-primary/15 text-primary"
@@ -121,7 +121,7 @@ export function ThreadsSidebar({
                   value={channelDraft}
                   onChange={(event) => onChannelDraftChange(event.target.value)}
                   onKeyDown={(event) => {
-                    if (event.key === "Enter") {
+                    if (event.key === "Enter" && !event.nativeEvent.isComposing) {
                       event.preventDefault();
                       onCreateChannel();
                     }
@@ -156,7 +156,7 @@ export function ThreadsSidebar({
                 <button
                   key={channel.id}
                   type="button"
-                  onClick={() => onSelectChannel(channel)}
+                  aria-current={activeConversation?.id === channel.id} onClick={() => onSelectChannel(channel)}
                   className={`flex w-full items-center justify-between gap-3 rounded-xl border px-3 py-2 text-left text-sm transition ${
                     isActive
                       ? "border-primary/60 bg-primary/10"
@@ -207,8 +207,9 @@ export function ThreadsSidebar({
                     key={user.id}
                     role="button"
                     tabIndex={0}
-                    onClick={() => onSelectUser(user)}
+                    aria-current={activeConversation?.type === "dm" && activeConversation.otherUser.id === user.id} onClick={() => onSelectUser(user)}
                     onKeyDown={(event) => {
+                      if (event.target !== event.currentTarget) return;
                       if (event.key !== "Enter" && event.key !== " ") return;
                       event.preventDefault();
                       onSelectUser(user);
@@ -275,6 +276,3 @@ export function ThreadsSidebar({
     </aside>
   );
 }
-
-
-

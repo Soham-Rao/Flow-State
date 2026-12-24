@@ -1,4 +1,4 @@
-import { useCallback, useEffect } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import type React from "react";
 import {
   archiveCard,
@@ -33,11 +33,10 @@ import {
   buildCardDraft,
   isCardDraftEqual,
   sortAttachments,
-  sortCardsByPosition,
   sortChecklistItems,
   sortChecklists,
   toIsoFromDateTimeInput,
-  trimOrNull,
+
   CardDraft,
   CARD_AUTO_SAVE_DELAY_MS
 } from "@/pages/boards/board-detail-page.utils";
@@ -45,7 +44,6 @@ import {
 export interface BoardDetailCardHandlersParams {
   boardMembers: BoardMember[];
   selectedCardWithList: { card: BoardCard; list: BoardList } | null;
-  selectedCardId: string | null;
   cardDraft: CardDraft | null;
   cardToDelete: BoardCard | null;
   setBoard: React.Dispatch<React.SetStateAction<BoardDetail | null>>;
@@ -65,8 +63,7 @@ export interface BoardDetailCardHandlersParams {
   setIsUploadingAttachments: React.Dispatch<React.SetStateAction<boolean>>;
   setScrollToChecklistId: React.Dispatch<React.SetStateAction<string | null>>;
   setCardToDelete: React.Dispatch<React.SetStateAction<BoardCard | null>>;
-  lastSyncedCardRef: React.MutableRefObject<CardDraft | null>;
-  cardAutoSaveTimeoutRef: React.MutableRefObject<number | null>;
+
   checklistSectionRefs: React.MutableRefObject<Record<string, HTMLDivElement | null>>;
   scrollToChecklistId: string | null;
   checklistTitleDrafts: Record<string, string>;
@@ -78,13 +75,12 @@ export interface BoardDetailCardHandlersParams {
   checklistItemToDelete: { item: ChecklistItem; cardId: string } | null;
   isArchivedOpen: boolean;
   loadArchivedLists: () => Promise<void>;
-  clearCardAutosaveTimeout: () => void;
+
 }
 
 export function useBoardDetailCardHandlers({
   boardMembers,
   selectedCardWithList,
-  selectedCardId,
   cardDraft,
   cardToDelete,
   setBoard,
@@ -104,8 +100,7 @@ export function useBoardDetailCardHandlers({
   setIsUploadingAttachments,
   setScrollToChecklistId,
   setCardToDelete,
-  lastSyncedCardRef,
-  cardAutoSaveTimeoutRef,
+
   checklistSectionRefs,
   scrollToChecklistId,
   checklistTitleDrafts,
@@ -117,7 +112,7 @@ export function useBoardDetailCardHandlers({
   newCardComment,
   isArchivedOpen,
   loadArchivedLists,
-  clearCardAutosaveTimeout
+
 }: BoardDetailCardHandlersParams): {
   openCardEditor: (card: BoardCard, checklistId?: string) => void;
   closeCardEditor: () => void;
@@ -148,23 +143,6 @@ export function useBoardDetailCardHandlers({
           ...list,
           cards: list.cards.map((card) => (card.id === cardId ? updater(card) : card))
         }))
-      };
-    });
-  }, [setBoard]);
-
-  const replaceCardInBoard = useCallback((updated: BoardCard): void => {
-    setBoard((current) => {
-      if (!current) return current;
-      return {
-        ...current,
-        lists: current.lists.map((list) => {
-          if (list.id !== updated.listId) return list;
-          const exists = list.cards.some((card) => card.id === updated.id);
-          const nextCards = exists
-            ? list.cards.map((card) => (card.id === updated.id ? updated : card))
-            : [...list.cards, updated];
-          return { ...list, cards: sortCardsByPosition(nextCards) };
-        })
       };
     });
   }, [setBoard]);
@@ -213,7 +191,7 @@ export function useBoardDetailCardHandlers({
       const updated = nextValue
         ? await assignLabelToCard(cardId, labelId)
         : await removeLabelFromCard(cardId, labelId);
-      replaceCardInBoard(updated);
+      updateCardInBoard(cardId, card => ({...card, labels:updated.labels}));
       setError(null);
       triggerSavedNotice();
     } catch (toggleError) {
@@ -226,7 +204,7 @@ export function useBoardDetailCardHandlers({
       const updated = nextValue
         ? await assignMemberToCard(cardId, userId)
         : await removeMemberFromCard(cardId, userId);
-      replaceCardInBoard(updated);
+      updateCardInBoard(cardId, card => ({...card, assignees:updated.assignees}));
       setError(null);
       triggerSavedNotice();
     } catch (toggleError) {
@@ -406,6 +384,7 @@ export function useBoardDetailCardHandlers({
     }
   };
 
+  const editing = useRef<string | null>(null);
   const onUploadAttachments = async (event: React.ChangeEvent<HTMLInputElement>): Promise<void> => {
     if (!selectedCardWithList) return;
     const files = Array.from(event.target.files ?? []);
@@ -417,9 +396,9 @@ export function useBoardDetailCardHandlers({
       updateCardAttachments(selectedCardWithList.card.id, (current) => [...current, ...created]);
       triggerSavedNotice();
     } catch (uploadError) {
-      setAttachmentError(uploadError instanceof Error ? uploadError.message : "Failed to upload attachments");
+      if (editing.current === selectedCardWithList.card.id) setAttachmentError(uploadError instanceof Error ? uploadError.message : "Failed to upload attachments");
     } finally {
-      setIsUploadingAttachments(false);
+      if (editing.current === selectedCardWithList.card.id) setIsUploadingAttachments(false);
       event.target.value = "";
     }
   };
@@ -460,12 +439,31 @@ export function useBoardDetailCardHandlers({
     }
   };
 
+  // A timer belongs to its card, even after the editor closes. Only one PATCH
+  // per card can be in flight. A newer draft stays queued behind that request.
+  type Pending = { base: CardDraft; draft: CardDraft; timer?: number; saving?: boolean; failed?: boolean };
+  const drafts = useRef(new Map<string, Pending>());
+  const lastRendered = useRef<CardDraft | null>(null);
+  const forget = useCallback((id: string) => {
+    const entries = drafts.current;
+    window.clearTimeout(entries.get(id)?.timer);
+    entries.delete(id);
+  }, []);
+  useEffect(() => {
+    const entries = drafts.current;
+    return () => {
+      entries.forEach(entry => window.clearTimeout(entry.timer));
+      entries.clear();
+    };
+  }, []);
+
   const openCardEditor = (card: BoardCard, checklistId?: string): void => {
-    const draft = buildCardDraft(card);
+    editing.current = card.id;
+    const pending = drafts.current.get(card.id);
     setSelectedCardId(card.id);
-    setCardDraft(draft);
-    lastSyncedCardRef.current = draft;
-    setCardSaveStatus("saved");
+    lastRendered.current = pending?.draft ?? buildCardDraft(card);
+    setCardDraft(lastRendered.current);
+    setCardSaveStatus(pending?.failed ? "idle" : pending ? "saving" : "saved");
     setNewCardComment("");
     setNewChecklistTitle("");
     setNewChecklistItemTitles({});
@@ -483,8 +481,8 @@ export function useBoardDetailCardHandlers({
     setCardDraft(null);
     setCardSaveStatus("idle");
     setNewCardComment("");
-    clearCardAutosaveTimeout();
-    lastSyncedCardRef.current = null;
+    if (editing.current && (drafts.current.get(editing.current)?.failed || !cardDraft?.title.trim())) forget(editing.current);
+    editing.current = null;
     setNewChecklistTitle("");
     setNewChecklistItemTitles({});
     setChecklistTitleDrafts({});
@@ -496,17 +494,7 @@ export function useBoardDetailCardHandlers({
     setScrollToChecklistId(null);
   };
 
-  useEffect(() => {
-    if (!selectedCardWithList || !cardDraft) return;
-    const handleKeyDown = (event: KeyboardEvent): void => {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        closeCardEditor();
-      }
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [selectedCardWithList, cardDraft]);
+
 
   useEffect(() => {
     if (!scrollToChecklistId || !selectedCardWithList || !cardDraft) return;
@@ -522,72 +510,83 @@ export function useBoardDetailCardHandlers({
     setCardDraft((current) => (current ? updater(current) : current));
   }, [setCardDraft]);
 
-  const runCardAutosave = useCallback(async (draft: CardDraft, cardId: string): Promise<void> => {
-    if (!selectedCardWithList || selectedCardWithList.card.id !== cardId) return;
-    const title = draft.title.trim();
-    if (title.length < 1) {
-      setError("Card title cannot be empty.");
-      setCardSaveStatus("idle");
+  const save = useCallback(async function persist(id: string, entry: Pending): Promise<void> {
+    if (entry.saving || drafts.current.get(id) !== entry) return;
+    entry.timer = undefined;
+    const { draft, base } = entry;
+    if (!draft.title.trim() || (draft.dueDate && !toIsoFromDateTimeInput(draft.dueDate))) {
+      entry.failed = true;
+      if (editing.current === id) setCardSaveStatus("idle");
       return;
     }
-    const dueDateIso = toIsoFromDateTimeInput(draft.dueDate);
-    if (draft.dueDate && !dueDateIso) {
-      setCardSaveStatus("idle");
+    if (isCardDraftEqual(draft, base)) {
+      forget(id);
+      if (editing.current === id) setCardSaveStatus("saved");
       return;
     }
-    setCardSaveStatus("saving");
+    const changes: Parameters<typeof updateCard>[1] = {};
+    if (draft.title !== base.title) changes.title = draft.title.trim();
+    if (draft.description !== base.description) changes.description = draft.description.trim();
+    if (draft.priority !== base.priority) changes.priority = draft.priority;
+    if (draft.coverColor !== base.coverColor) changes.coverColor = draft.coverColor;
+    if (draft.dueDate !== base.dueDate) changes.dueDate = toIsoFromDateTimeInput(draft.dueDate);
+    entry.saving = true;
     try {
-      const updated = await updateCard(cardId, {
-        title,
-        description: trimOrNull(draft.description),
-        priority: draft.priority,
-        coverColor: draft.coverColor,
-        dueDate: dueDateIso
-      });
-      setBoard((current) => {
-        if (!current) return current;
-        return {
-          ...current,
-          lists: current.lists.map((list) => {
-            if (list.id !== updated.listId) return list;
-            return { ...list, cards: sortCardsByPosition(list.cards.map((card) => card.id === updated.id ? updated : card)) };
-          })
-        };
-      });
-      const nextDraft = buildCardDraft(updated);
-      lastSyncedCardRef.current = nextDraft;
-      setCardDraft(nextDraft);
-      setError(null);
-      setCardSaveStatus("saved");
-      triggerSavedNotice();
-    } catch (updateError) {
-      setError(updateError instanceof Error ? updateError.message : "Failed to update card");
-      setCardSaveStatus("idle");
+      const updated = await updateCard(id, changes);
+      if (drafts.current.get(id) !== entry) return;
+      // Keep independently updated attachments, labels, comments and membership.
+      updateCardInBoard(id, card => ({
+        ...card,
+        ...(changes.title !== undefined && {title:updated.title}),
+        ...(changes.description !== undefined && {description:updated.description}),
+        ...(changes.priority !== undefined && {priority:updated.priority}),
+        ...(changes.coverColor !== undefined && {coverColor:updated.coverColor}),
+        ...(changes.dueDate !== undefined && {dueDate:updated.dueDate}),
+        updatedAt:updated.updatedAt
+      }));
+      entry.base = draft;
+      if (entry.draft === draft) {
+        forget(id);
+        if (editing.current === id) setCardSaveStatus("saved");
+        triggerSavedNotice();
+      }
+    } catch (error) {
+      if (drafts.current.get(id) !== entry || entry.draft !== draft) return;
+      entry.failed = true;
+      if (editing.current === id) setCardSaveStatus("idle");
+      setError(error instanceof Error ? error.message : "Failed to update card");
+    } finally {
+      entry.saving = false;
+      if (entry.draft !== draft && entry.timer === undefined) void persist(id,entry);
     }
-  }, [selectedCardWithList, setBoard, setCardDraft, setError, setCardSaveStatus, triggerSavedNotice, lastSyncedCardRef]);
+  }, [forget, setCardSaveStatus, setError, triggerSavedNotice, updateCardInBoard]);
 
   useEffect(() => {
     if (!selectedCardWithList || !cardDraft) return;
-    const synced = lastSyncedCardRef.current;
-    if (synced && isCardDraftEqual(cardDraft, synced)) {
-      clearCardAutosaveTimeout();
-      setCardSaveStatus("saved");
+    const {card} = selectedCardWithList;
+    const pending = drafts.current.get(card.id);
+    if (pending?.draft === cardDraft) return;
+    const base = buildCardDraft(card);
+    if (!pending && lastRendered.current === cardDraft) {
+      if (!isCardDraftEqual(cardDraft,base)) {
+        lastRendered.current = base;
+        setCardDraft(base);
+      }
       return;
     }
-    const dueDateIso = toIsoFromDateTimeInput(cardDraft.dueDate);
-    if (cardDraft.dueDate && !dueDateIso) {
-      clearCardAutosaveTimeout();
-      return;
-    }
-    clearCardAutosaveTimeout();
+    lastRendered.current = cardDraft;
+    if (!pending && isCardDraftEqual(cardDraft,base)) return;
+    const entry: Pending = pending ?? {base, draft:cardDraft};
+    entry.draft = cardDraft;
+    entry.failed = false;
+    drafts.current.set(card.id,entry);
+    window.clearTimeout(entry.timer);
     setCardSaveStatus("saving");
-    cardAutoSaveTimeoutRef.current = window.setTimeout(() => {
-      void runCardAutosave(cardDraft, selectedCardWithList.card.id);
+    entry.timer = window.setTimeout(() => {
+      entry.timer = undefined;
+      void save(card.id,entry);
     }, CARD_AUTO_SAVE_DELAY_MS);
-    return () => {
-      clearCardAutosaveTimeout();
-    };
-  }, [cardDraft, selectedCardWithList, runCardAutosave, clearCardAutosaveTimeout, setCardSaveStatus, cardAutoSaveTimeoutRef, lastSyncedCardRef]);
+  }, [cardDraft, selectedCardWithList, save, setCardSaveStatus, setCardDraft]);
 
   const onArchiveCard = useCallback(async (): Promise<void> => {
     if (!selectedCardWithList) return;
@@ -604,14 +603,18 @@ export function useBoardDetailCardHandlers({
           )
         };
       });
+    forget(selectedCardWithList.card.id);
+    if (editing.current === selectedCardWithList.card.id) {
+      editing.current = null;
       setSelectedCardId(null);
       setCardDraft(null);
+    }
       triggerSavedNotice();
       if (isArchivedOpen) void loadArchivedLists();
     } catch (archiveError) {
       setError(archiveError instanceof Error ? archiveError.message : "Failed to archive card");
     }
-  }, [selectedCardWithList, setBoard, setSelectedCardId, setCardDraft, triggerSavedNotice, isArchivedOpen, loadArchivedLists, setError]);
+  }, [forget, selectedCardWithList, setBoard, setSelectedCardId, setCardDraft, triggerSavedNotice, isArchivedOpen, loadArchivedLists, setError]);
 
   const onDeleteCard = async (): Promise<void> => {
     if (!cardToDelete) return;
@@ -630,7 +633,8 @@ export function useBoardDetailCardHandlers({
           })
         };
       });
-      if (selectedCardId === cardToDelete.id) closeCardEditor();
+    forget(cardToDelete.id);
+    if (editing.current === cardToDelete.id) closeCardEditor();
       setCardToDelete(null);
       setError(null);
       triggerSavedNotice();
