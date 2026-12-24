@@ -1161,7 +1161,7 @@ body {
 .thread-reaction-details {
   --panel-limit:min(100%, calc(100cqw - 2.25rem - var(--avatar-gap)));
   width:max-content;
-  min-width:min(16rem, var(--panel-limit));
+  min-width:min(180px, var(--panel-limit));
   max-width:var(--panel-limit);
   overflow-wrap:anywhere;
 }

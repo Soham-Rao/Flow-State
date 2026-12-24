@@ -269,7 +269,7 @@ async function check(open,snapshot,results,save,T){
  }
  const outgoingWidths=await measure(own)
  assert.deepEqual(await measure(incoming),outgoingWidths)
- assert.equal(outgoingWidths[2],256)
+ assert.deepEqual(outgoingWidths,[180,180,180])
  await menu('Forward')
  await by(p,'Cancel').click()
  await menu('Forward')
